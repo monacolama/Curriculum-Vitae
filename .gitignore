@@ -1,0 +1,12 @@
+# CV personale: non deve mai finire nella repo pubblica
+privato*
+
+# PDF e file generati da LaTeX
+*.pdf
+*.aux
+*.fdb_latexmk
+*.fls
+*.log
+*.out
+*.synctex.gz
+.DS_Store
