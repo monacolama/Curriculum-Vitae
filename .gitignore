@@ -1,7 +1,14 @@
 # CV personale: non deve mai finire nella repo pubblica
 privato*
 
-# PDF e file generati da LaTeX
+# File generati
+build/
+pdf/
+__pycache__/
+cv.json.bak
+cv.json.tmp
+foto*.jpg
+foto*.png
 *.pdf
 *.aux
 *.fdb_latexmk

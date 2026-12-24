@@ -1,0 +1,612 @@
+{
+  "dati": {
+    "nome": "Mario Rossi",
+    "email": "mario.rossi@example.com",
+    "telefono": "+39 000 000 0000",
+    "citta": {
+      "it": "Padova, Italia",
+      "en": "Padua, Italy",
+      "da": "Padova, Italia",
+      "rivista": true
+    },
+    "linkedin": "mario-rossi-esempio",
+    "github": "mario-rossi-esempio",
+    "sito": "www.example.com"
+  },
+  "archivio": {
+    "esperienza": [
+      {
+        "id": "tirocinante-sviluppatore-web",
+        "titolo": {
+          "it": "Tirocinante sviluppatore web",
+          "en": "Web Developer Intern",
+          "da": "Tirocinante sviluppatore web",
+          "rivista": true
+        },
+        "ente": {
+          "it": "Azienda Esempio S.r.l."
+        },
+        "luogo": {
+          "it": "Padova",
+          "en": "Padua, Italy"
+        },
+        "inizio": "03/2026",
+        "incorso": true,
+        "punti": [
+          {
+            "id": "tirocinante-sviluppatore-web-1",
+            "testo": {
+              "it": "Sviluppo di nuove funzionalità per il gestionale interno, usato da 40 persone.",
+              "en": "Develop new features for the internal management system, used by 40 people.",
+              "da": "Sviluppo di nuove funzionalità per il gestionale interno, usato da 40 persone.",
+              "rivista": true
+            }
+          },
+          {
+            "id": "tirocinante-sviluppatore-web-2",
+            "testo": {
+              "it": "Riduzione da 6 a 2 minuti del tempo di esecuzione dei test automatici.",
+              "en": "Reduced automated test run time from 6 to 2 minutes.",
+              "da": "Riduzione da 6 a 2 minuti del tempo di esecuzione dei test automatici.",
+              "rivista": true
+            }
+          },
+          {
+            "id": "tirocinante-sviluppatore-web-3",
+            "testo": {
+              "it": "Partecipazione alle revisioni del codice in un gruppo di 5 sviluppatori.",
+              "en": "Take part in code reviews in a team of 5 developers.",
+              "da": "Partecipazione alle revisioni del codice in un gruppo di 5 sviluppatori.",
+              "rivista": true
+            }
+          }
+        ]
+      },
+      {
+        "id": "addetto-alle-vendite",
+        "titolo": {
+          "it": "Addetto alle vendite",
+          "en": "Sales Assistant",
+          "da": "Addetto alle vendite",
+          "rivista": true
+        },
+        "ente": {
+          "it": "Negozio Esempio"
+        },
+        "luogo": {
+          "it": "Vicenza",
+          "en": "Vicenza, Italy"
+        },
+        "inizio": "09/2023",
+        "fine": "08/2025",
+        "punti": [
+          {
+            "id": "addetto-alle-vendite-1",
+            "testo": {
+              "it": "Assistenza ai clienti e gestione delle operazioni di cassa.",
+              "en": "Assisted customers and handled checkout operations.",
+              "da": "Assistenza ai clienti e gestione delle operazioni di cassa.",
+              "rivista": true
+            }
+          },
+          {
+            "id": "addetto-alle-vendite-2",
+            "testo": {
+              "it": "Formazione di 3 nuovi colleghi sulle procedure del punto vendita.",
+              "en": "Trained 3 new colleagues on store procedures.",
+              "da": "Formazione di 3 nuovi colleghi sulle procedure del punto vendita.",
+              "rivista": true
+            }
+          }
+        ]
+      }
+    ],
+    "istruzione": [
+      {
+        "id": "laurea-triennale-in-informatica",
+        "titolo": {
+          "it": "Laurea triennale in Informatica",
+          "en": "Bachelor's Degree in Computer Science",
+          "da": "Laurea triennale in Informatica",
+          "rivista": true
+        },
+        "ente": {
+          "it": "Università Esempio"
+        },
+        "luogo": {
+          "it": "Padova",
+          "en": "Padua, Italy"
+        },
+        "inizio": "2023",
+        "incorso": true,
+        "testo": {
+          "it": "Corsi rilevanti: Basi di dati, Ingegneria del software, Reti di calcolatori.",
+          "en": "Relevant courses: Databases, Software Engineering, Computer Networks.",
+          "da": "Corsi rilevanti: Basi di dati, Ingegneria del software, Reti di calcolatori.",
+          "rivista": true
+        }
+      },
+      {
+        "id": "diploma-di-liceo-scientifico",
+        "titolo": {
+          "it": "Diploma di liceo scientifico",
+          "en": "High School Diploma, scientific studies",
+          "da": "Diploma di liceo scientifico",
+          "rivista": true
+        },
+        "ente": {
+          "it": "Liceo Esempio"
+        },
+        "luogo": {
+          "it": "Vicenza",
+          "en": "Vicenza, Italy"
+        },
+        "inizio": "2018",
+        "fine": "2023",
+        "testo": {
+          "it": "Votazione: 90/100.",
+          "en": "Final grade: 90/100.",
+          "da": "Votazione: 90/100.",
+          "rivista": true
+        }
+      }
+    ],
+    "progetti": [
+      {
+        "id": "gestore-di-prenotazioni",
+        "titolo": {
+          "it": "Gestore di prenotazioni",
+          "en": "Booking manager",
+          "da": "Gestore di prenotazioni",
+          "rivista": true
+        },
+        "ente": {
+          "it": "Progetto universitario, gruppo di 4 persone",
+          "en": "University project, team of 4",
+          "da": "Progetto universitario, gruppo di 4 persone",
+          "rivista": true
+        },
+        "luogo": {},
+        "fine": "2026",
+        "link": "https://github.com/mario-rossi-esempio/prenotazioni",
+        "punti": [
+          {
+            "id": "gestore-di-prenotazioni-1",
+            "testo": {
+              "it": "Progettazione del database e sviluppo delle API in Python e PostgreSQL.",
+              "en": "Designed the database and built the API with Python and PostgreSQL.",
+              "da": "Progettazione del database e sviluppo delle API in Python e PostgreSQL.",
+              "rivista": true
+            }
+          }
+        ]
+      }
+    ],
+    "competenze": [
+      {
+        "id": "linguaggi",
+        "categoria": {
+          "it": "Linguaggi",
+          "en": "Languages",
+          "da": "Linguaggi",
+          "rivista": true
+        },
+        "elenco": {
+          "it": "Python, Java, TypeScript, SQL",
+          "en": "Python, Java, TypeScript, SQL",
+          "da": "Python, Java, TypeScript, SQL",
+          "rivista": true
+        }
+      },
+      {
+        "id": "framework-e-librerie",
+        "categoria": {
+          "it": "Framework e librerie",
+          "en": "Frameworks and libraries",
+          "da": "Framework e librerie",
+          "rivista": true
+        },
+        "elenco": {
+          "it": "React, Node.js, Flask",
+          "en": "React, Node.js, Flask",
+          "da": "React, Node.js, Flask",
+          "rivista": true
+        }
+      },
+      {
+        "id": "strumenti",
+        "categoria": {
+          "it": "Strumenti",
+          "en": "Tools",
+          "da": "Strumenti",
+          "rivista": true
+        },
+        "elenco": {
+          "it": "Git, Docker, Linux, PostgreSQL",
+          "en": "Git, Docker, Linux, PostgreSQL",
+          "da": "Git, Docker, Linux, PostgreSQL",
+          "rivista": true
+        }
+      },
+      {
+        "id": "competenze-trasversali",
+        "categoria": {
+          "it": "Competenze trasversali",
+          "en": "Soft skills",
+          "da": "Competenze trasversali",
+          "rivista": true
+        },
+        "elenco": {
+          "it": "lavoro in team, comunicazione con il cliente",
+          "en": "teamwork, communication with customers",
+          "da": "lavoro in team, comunicazione con il cliente",
+          "rivista": true
+        }
+      }
+    ],
+    "certificazioni": [
+      {
+        "id": "certificazione-esempio-livello-base",
+        "titolo": {
+          "it": "Certificazione Esempio, livello base",
+          "en": "Example Certification, entry level",
+          "da": "Certificazione Esempio, livello base",
+          "rivista": true
+        },
+        "ente": {
+          "it": "Ente certificatore",
+          "en": "Certification body"
+        },
+        "data": "05/2026"
+      },
+      {
+        "id": "formazione-generale-sulla-sicurezza",
+        "titolo": {
+          "it": "Formazione generale sulla sicurezza sul lavoro (4 ore)",
+          "en": "General workplace safety training (4 hours)",
+          "da": "Formazione generale sulla sicurezza sul lavoro (4 ore)",
+          "rivista": true
+        },
+        "ente": {
+          "it": "Ente formatore",
+          "en": "Training provider"
+        },
+        "data": "10/2023"
+      }
+    ],
+    "corsi": [
+      {
+        "id": "introduzione-al-machine-learning",
+        "titolo": {
+          "it": "Introduzione al machine learning (40 ore)",
+          "en": "Introduction to machine learning (40 hours)",
+          "da": "Introduzione al machine learning (40 ore)",
+          "rivista": true
+        },
+        "ente": {
+          "it": "Piattaforma Esempio",
+          "en": "Example Platform"
+        },
+        "data": "2025"
+      }
+    ],
+    "lingue": [
+      {
+        "id": "italiano",
+        "lingua": {
+          "it": "Italiano",
+          "en": "Italian",
+          "da": "Italiano",
+          "rivista": true
+        },
+        "livello": {
+          "it": "madrelingua",
+          "en": "native speaker",
+          "da": "madrelingua",
+          "rivista": true
+        },
+        "certificazione": {}
+      },
+      {
+        "id": "inglese",
+        "lingua": {
+          "it": "Inglese",
+          "en": "English",
+          "da": "Inglese",
+          "rivista": true
+        },
+        "livello": {
+          "it": "B2",
+          "en": "B2",
+          "da": "B2",
+          "rivista": true
+        },
+        "certificazione": {
+          "it": "certificazione Esempio, 2023",
+          "en": "Example certificate, 2023",
+          "da": "certificazione Esempio, 2023",
+          "rivista": true
+        }
+      }
+    ],
+    "volontariato": [
+      {
+        "id": "volontario",
+        "titolo": {
+          "it": "Volontario",
+          "en": "Volunteer",
+          "da": "Volontario",
+          "rivista": true
+        },
+        "ente": {
+          "it": "Associazione Esempio"
+        },
+        "luogo": {
+          "it": "Padova",
+          "en": "Padua, Italy"
+        },
+        "inizio": "2022",
+        "fine": "2024",
+        "testo": {
+          "it": "Organizzazione di corsi di informatica di base per persone anziane.",
+          "en": "Organised basic computer courses for older people.",
+          "da": "Organizzazione di corsi di informatica di base per persone anziane.",
+          "rivista": true
+        }
+      }
+    ],
+    "premi": [
+      {
+        "id": "primo-classificato-hackathon-esempio",
+        "titolo": {
+          "it": "Primo classificato, Hackathon Esempio",
+          "en": "First place, Example Hackathon",
+          "da": "Primo classificato, Hackathon Esempio",
+          "rivista": true
+        },
+        "ente": {
+          "it": "Ente organizzatore",
+          "en": "Organiser"
+        },
+        "data": "2025"
+      },
+      {
+        "id": "borsa-di-studio-per",
+        "titolo": {
+          "it": "Borsa di studio per merito",
+          "en": "Merit scholarship",
+          "da": "Borsa di studio per merito",
+          "rivista": true
+        },
+        "ente": {
+          "it": "Università Esempio"
+        },
+        "data": "2024"
+      }
+    ],
+    "interessi": [
+      {
+        "id": "interessi",
+        "testo": {
+          "it": "Fotografia analogica, arrampicata, contributi a progetti open source.",
+          "en": "Film photography, climbing, contributing to open source projects.",
+          "da": "Fotografia analogica, arrampicata, contributi a progetti open source.",
+          "rivista": true
+        }
+      }
+    ],
+    "referenze": [
+      {
+        "id": "referenze",
+        "testo": {
+          "it": "Disponibili su richiesta.",
+          "en": "Available on request.",
+          "da": "Disponibili su richiesta.",
+          "rivista": true
+        }
+      }
+    ],
+    "altro": [
+      {
+        "id": "patente",
+        "categoria": {
+          "it": "Patente",
+          "en": "Driving licence",
+          "da": "Patente",
+          "rivista": true
+        },
+        "elenco": {
+          "it": "B, automunito",
+          "en": "B, own car",
+          "da": "B, automunito",
+          "rivista": true
+        }
+      },
+      {
+        "id": "disponibilita",
+        "categoria": {
+          "it": "Disponibilità",
+          "en": "Availability",
+          "da": "Disponibilità",
+          "rivista": true
+        },
+        "elenco": {
+          "it": "immediata, anche a trasferte",
+          "en": "immediate, willing to travel",
+          "da": "immediata, anche a trasferte",
+          "rivista": true
+        }
+      }
+    ],
+    "pubblicazioni": [
+      {
+        "id": "titolo-dell-articolo",
+        "autori": "M. Rossi, A. Bianchi",
+        "titolo": {
+          "it": "Titolo dell'articolo",
+          "en": "Article title"
+        },
+        "rivista": {
+          "it": "Rivista Esempio",
+          "en": "Example Journal"
+        },
+        "data": "2026"
+      }
+    ]
+  },
+  "ambiti": [
+    {
+      "id": "informatica",
+      "nome": "Informatica",
+      "ruolo": {
+        "it": "Sviluppatore software junior",
+        "en": "Junior Software Developer",
+        "da": "Sviluppatore software junior",
+        "rivista": true
+      },
+      "profilo": {
+        "it": "Studente di Informatica con esperienza nello sviluppo di applicazioni web e nel lavoro in team. Cerco un tirocinio come sviluppatore back-end in cui approfondire la progettazione di API e l'automazione dei test.",
+        "en": "Computer Science student with experience in web application development and teamwork. Looking for a back-end developer internship to deepen my skills in API design and test automation.",
+        "da": "Studente di Informatica con esperienza nello sviluppo di applicazioni web e nel lavoro in team. Cerco un tirocinio come sviluppatore back-end in cui approfondire la progettazione di API e l'automazione dei test.",
+        "rivista": true
+      },
+      "sezioni": [
+        "profilo",
+        "esperienza",
+        "istruzione",
+        "progetti",
+        "competenze",
+        "certificazioni",
+        "lingue",
+        "volontariato",
+        "altro"
+      ],
+      "voci": {
+        "esperienza": [
+          "tirocinante-sviluppatore-web",
+          "addetto-alle-vendite"
+        ],
+        "istruzione": [
+          "laurea-triennale-in-informatica",
+          "diploma-di-liceo-scientifico"
+        ],
+        "progetti": [
+          "gestore-di-prenotazioni"
+        ],
+        "competenze": [
+          "linguaggi",
+          "framework-e-librerie",
+          "strumenti",
+          "competenze-trasversali"
+        ],
+        "certificazioni": [
+          "certificazione-esempio-livello-base",
+          "formazione-generale-sulla-sicurezza"
+        ],
+        "lingue": [
+          "italiano",
+          "inglese"
+        ],
+        "volontariato": [
+          "volontario"
+        ],
+        "altro": [
+          "patente",
+          "disponibilita"
+        ]
+      },
+      "punti_nascosti": [],
+      "foto": {
+        "it": false,
+        "en": false
+      },
+      "anagrafica": {
+        "it": false,
+        "en": false
+      },
+      "privacy": {
+        "it": true,
+        "en": false
+      }
+    },
+    {
+      "id": "ristorazione-e-vendita",
+      "nome": "Ristorazione e vendita",
+      "ruolo": {
+        "it": "Addetto alle vendite",
+        "en": "Sales Assistant",
+        "da": "Addetto alle vendite",
+        "rivista": true
+      },
+      "profilo": {
+        "it": "Addetto alle vendite con due anni di esperienza in negozio, tra assistenza ai clienti e cassa. Cerco un impiego a contatto con il pubblico.",
+        "en": "Sales assistant with two years of shop experience, helping customers and working the till. Looking for a customer-facing role.",
+        "da": "Addetto alle vendite con due anni di esperienza in negozio, tra assistenza ai clienti e cassa. Cerco un impiego a contatto con il pubblico.",
+        "rivista": true
+      },
+      "sezioni": [
+        "profilo",
+        "esperienza",
+        "lingue",
+        "istruzione",
+        "altro"
+      ],
+      "voci": {
+        "esperienza": [
+          "addetto-alle-vendite"
+        ],
+        "lingue": [
+          "italiano",
+          "inglese"
+        ],
+        "istruzione": [
+          "laurea-triennale-in-informatica",
+          "diploma-di-liceo-scientifico"
+        ],
+        "altro": [
+          "patente",
+          "disponibilita"
+        ]
+      },
+      "punti_nascosti": [],
+      "foto": {
+        "it": false,
+        "en": false
+      },
+      "anagrafica": {
+        "it": false,
+        "en": false
+      },
+      "privacy": {
+        "it": true,
+        "en": false
+      }
+    }
+  ],
+  "candidature": [
+    {
+      "id": "azienda-esempio-tirocinio-back-end",
+      "ambito": "informatica",
+      "azienda": "Azienda Esempio",
+      "posizione": "Tirocinio back-end",
+      "lingue": [
+        "it",
+        "en"
+      ],
+      "note": "",
+      "modifiche": {
+        "ruolo": {
+          "it": "Sviluppatore back-end junior",
+          "en": "Junior Back-end Developer",
+          "da": "Sviluppatore back-end junior",
+          "rivista": true
+        },
+        "voci": {
+          "esperienza": [
+            "tirocinante-sviluppatore-web"
+          ]
+        }
+      }
+    }
+  ]
+}
