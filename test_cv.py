@@ -1,4 +1,5 @@
 import copy
+import io
 import json
 import shutil
 import tempfile
@@ -6,10 +7,13 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import cv
+import segnaposto
 
 
 def testo(it, en="", rivista=False):
@@ -41,8 +45,17 @@ def esempio():
     }
 
 
-def sorgente(dati, documento="generale", lingua="it"):
-    return cv.Generatore(dati, documento, lingua, cv.RADICE / "cartella-che-non-esiste").genera()
+def valori(dati, documento="generale", lingua="it"):
+    return cv.Generatore(dati, documento, lingua, cv.RADICE / "cartella-che-non-esiste").dati()
+
+
+def sorgente(dati, documento="generale", lingua="it", template="classico"):
+    file = cv.leggi_file(cv.RADICE / "template" / template)
+    return cv.analizza(file).riempi(valori(dati, documento, lingua))[0]["main.tex"]
+
+
+def riempi(testo, dati=None):
+    return segnaposto.Template({"main.tex": testo}, cv.SEZIONI).riempi(dati or valori(esempio()))[0]["main.tex"]
 
 
 class TestLatex(unittest.TestCase):
@@ -52,7 +65,7 @@ class TestLatex(unittest.TestCase):
         self.assertEqual(cv.latex('"~^`'), r"\textquotedbl{}\textasciitilde{}\textasciicircum{}\textasciigrave{}")
 
     def test_spazi_e_a_capo(self):
-        self.assertEqual(cv.latex("  uno   due\n\ntre\u200b "), r"uno due\par tre")
+        self.assertEqual(cv.latex("  uno   due\n\ntre\u200b "), r"uno due\endgraf tre")
 
     def test_contatti(self):
         self.assertEqual(cv.contatto("https://www.linkedin.com/in/mario_r/", "LinkedIn", "linkedin.com/in/"), "mario_r")
@@ -67,14 +80,14 @@ class TestLatex(unittest.TestCase):
 class TestGeneratore(unittest.TestCase):
     def test_ambito(self):
         tex = sorgente(esempio())
-        self.assertIn(r"\begin{voce}{Barista}{Bar \& Co.}{}{09/2023 -- \incorso}", tex)
-        self.assertIn("mario_rossi@example.com", tex)
+        self.assertIn(r"\begin{voce}{Barista}{Bar \& Co.}{}{09/2023 -- in corso}", tex)
+        self.assertIn(r"\email{mario\_rossi@example.com}", tex)
         self.assertIn(r"\privacy", tex)
 
     def test_sezioni_vuote_non_stampate(self):
         tex = sorgente(esempio())
-        self.assertNotIn(r"\sezione{progetti}", tex)
-        self.assertNotIn(r"\sezione{profilo}", tex)
+        self.assertNotIn(r"\sezione{Progetti}", tex)
+        self.assertNotIn(r"\sezione{Profilo}", tex)
 
     def test_candidatura_cambia_solo_le_differenze(self):
         tex = sorgente(esempio(), "acme")
@@ -92,6 +105,8 @@ class TestGeneratore(unittest.TestCase):
     def test_inglese(self):
         tex = sorgente(esempio(), lingua="en")
         self.assertIn("Attendant", tex)
+        self.assertIn(r"\sezione{Work experience}", tex)
+        self.assertIn("09/2023 -- present", tex)
         self.assertIn(r"Bar \& Co.", tex)
         self.assertNotIn(r"\privacy", tex)
 
@@ -103,11 +118,163 @@ class TestGeneratore(unittest.TestCase):
 
     def test_foto(self):
         dati = esempio()
-        self.assertNotIn("foto", sorgente(dati))
+        self.assertEqual(valori(dati)["foto"], "")
         dati["ambiti"][0]["foto"] = {"it": True}
         with self.assertRaisesRegex(cv.ErroreCV, "foto"):
             sorgente(dati)
-        self.assertNotIn("foto", sorgente(dati, lingua="en"))
+        self.assertEqual(valori(dati, lingua="en")["foto"], "")
+
+    def test_template_ereditato_dall_ambito(self):
+        dati = esempio()
+        self.assertNotIn("template", cv.scelte_di(dati, "acme")[0])
+        dati["ambiti"][0]["template"] = "accademico"
+        self.assertEqual(cv.scelte_di(dati, "acme")[0]["template"], "accademico")
+        dati["candidature"][0]["modifiche"]["template"] = "due-colonne"
+        self.assertEqual(cv.scelte_di(dati, "acme")[0]["template"], "due-colonne")
+
+
+class TestSegnaposto(unittest.TestCase):
+    def problemi(self, testo):
+        with self.assertRaises(segnaposto.ErroreTemplate) as errore:
+            riempi(testo)
+        return [(p["riga"], p["testo"]) for p in errore.exception.problemi]
+
+    def test_ripetizioni(self):
+        tex = riempi("%> sezioni\n[<<sezione>>]\n%> voci\n<<titolo>>;\n%> punti\n- <<punto>>\n%> fine\n%> fine\n%> fine")
+        self.assertEqual(tex, "[Esperienza lavorativa]\nBarista;\n- Cassa\n- Banco\nGuardia;\n")
+
+    def test_condizioni(self):
+        self.assertEqual(riempi("%> se foto\nA\n%> altrimenti\nB\n%> fine"), "B\n")
+        self.assertEqual(riempi("%> se non foto\nA\n%> fine\n%> se inglese\nB\n%> fine"), "A\n")
+        self.assertEqual(riempi("%> contatti\n<<valore>>\n%> se non ultima\n,\n%> fine\n%> fine"), "mario\\_rossi@example.com\n")
+
+    def test_righe_vuote(self):
+        self.assertEqual(riempi("a\n<<sito>>\n\nb"), "a\n\nb\n")  # resta solo quella voluta
+
+    def test_formato_proprio_di_una_sezione(self):
+        dati = esempio()
+        dati["archivio"]["competenze"] = [{"id": "c1", "categoria": {"it": "Lingue"}, "elenco": {"it": "Python"}}]
+        dati["ambiti"][0]["sezioni"].append("competenze")
+        dati["ambiti"][0]["voci"]["competenze"] = ["c1"]
+        testo = "%> sezioni\n%> voci\nG <<titolo>>\n%> fine\n%> voci competenze\nC <<testo>>\n%> fine\n%> fine"
+        self.assertEqual(riempi(testo, valori(dati)), "G Barista\nG Guardia\nC Python\n")
+        barra = "%> sezioni altre\n<<sezione>>\n%> fine\n--\n%> sezioni competenze\n<<sezione>>\n%> fine"
+        self.assertEqual(riempi(barra, valori(dati)), "Esperienza lavorativa\n--\nCompetenze\n")
+
+    def test_errori_con_la_riga(self):
+        self.assertEqual(self.problemi("\n<<nme>>"), [(2, "Non conosco <<nme>>. Intendevi \"nome\"?")])
+        self.assertIn("solo dentro", self.problemi("<<titolo>>")[0][1])
+        self.assertIn("non è chiuso", self.problemi("a\n%> sezioni")[0][1])
+        self.assertIn("di troppo", self.problemi("%> fine")[0][1])
+        self.assertIn("va dentro", self.problemi("%> voci\n%> fine")[0][1])
+        self.assertIn("competenze", self.problemi("%> sezioni competenza\n%> fine")[0][1])
+        self.assertIn("condizione", self.problemi("%> se fotto\n%> fine")[0][1])
+
+    def test_ignora_commenti_e_virgolette(self):
+        self.assertEqual(riempi("% <<boh>>\n<<Ciao a tutti>>"), "% <<boh>>\n<<Ciao a tutti>>\n")
+
+    def test_segnala_quello_che_non_stampa(self):
+        modello = segnaposto.Template({"main.tex": "<<nome>>\n%> sezioni\n%> voci\n<<titolo>> <<date>>\n%> fine\n%> fine"}, cv.SEZIONI)
+        dati = valori(esempio())
+        modello.riempi(dati)
+        persi = " ".join(modello.non_stampati(dati))
+        for atteso in ("email", "privacy", "ente, punti in Esperienza lavorativa"):
+            self.assertIn(atteso, persi)
+        self.assertNotIn("inizio", persi)
+
+    def test_riga_dell_errore_latex(self):
+        modello = segnaposto.Template({"main.tex": "%> sezioni\n%> voci\n<<titolo>>\n%> fine\n%> fine\n\\boh"}, cv.SEZIONI)
+        _, origini = modello.riempi(valori(esempio()))
+        self.assertIn("main.tex, riga 6", cv.errore_latex("./main.tex:3: Undefined control sequence.\n", origini))
+
+
+class TestTemplate(unittest.TestCase):
+    MINIMO = b"\\documentclass{article}\n\\begin{document}John Doe\\end{document}\n"
+
+    def setUp(self):
+        self.cartella = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.cartella)
+
+    def zip(self, file):
+        memoria = io.BytesIO()
+        with zipfile.ZipFile(memoria, "w") as archivio:
+            for nome, contenuto in file.items():
+                archivio.writestr(nome, contenuto)
+        return memoria.getvalue()
+
+    def test_carica_tex(self):
+        nome = cv.carica_template(self.cartella, "Il mio CV è bello.tex", self.MINIMO)
+        self.assertEqual(nome, "il-mio-cv-e-bello")
+        self.assertIn("nessun segnaposto", cv.apri_template(self.cartella, nome)["problemi"][0]["testo"])
+        self.assertEqual(cv.carica_template(self.cartella, "Il mio CV è bello.tex", self.MINIMO), nome + "-2")
+
+    def test_carica_zip(self):
+        contenuto = self.zip({"cartella/main.tex": self.MINIMO, "cartella/img/logo.png": b"x", "cartella/latexmkrc": b"system('x')",
+                              "cartella/.latexmkrc": b"system('x')", "__MACOSX/x.tex": b""})
+        nome = cv.carica_template(self.cartella, "cv.zip", contenuto)
+        trovati = sorted(p.relative_to(self.cartella / "template" / nome).as_posix()
+                         for p in (self.cartella / "template" / nome).rglob("*") if p.is_file())
+        self.assertEqual(trovati, ["img/logo.png", "main.tex"])
+
+    def test_rifiuta_zip_pericolosi_o_rotti(self):
+        fuori = self.zip({"main.tex": self.MINIMO, "../../fuori.tex": b"x"})
+        for contenuto in (fuori, b"PK\x03\x04rotto", self.zip({"nota.tex": b"ciao"})):
+            self.assertRaises(cv.ErroreCV, cv.carica_template, self.cartella, "cv.zip", contenuto)
+        self.assertRaises(cv.ErroreCV, cv.carica_template, self.cartella, "cv.docx", b"ciao")
+        self.assertEqual(list((self.cartella / "template").iterdir()), [])
+        self.assertFalse((self.cartella.parent / "fuori.tex").exists())
+
+    def test_principale_e_motore(self):
+        file = {"lettera.tex": "\\documentclass{letter}", "cv.tex": "\\documentclass{article}\n<<nome>>", "a.tex": "<<ruolo>>"}
+        self.assertEqual(cv.file_principale(file), "cv.tex")
+        self.assertEqual(cv.motore(file, "cv.tex"), "-pdf")
+        self.assertEqual(cv.motore(file | {"x.cls": "\\RequirePackage{fontspec}"}, "cv.tex"), "-pdfxe")
+        self.assertEqual(cv.motore({"cv.tex": "% !TeX program = xelatex\n"}, "cv.tex"), "-pdfxe")
+
+    def test_modifica_duplica_elimina(self):
+        cv.scrivi(self.cartella, esempio())
+        nome = cv.duplica_template(self.cartella, "classico", "Il mio")
+        aperto = cv.apri_template(self.cartella, nome)
+        self.assertEqual(aperto["problemi"], [])
+        modifica = {"id": nome, "file": "main.tex", "testo": "%> boh", "revisione": aperto["file"]["main.tex"]["revisione"]}
+        self.assertTrue(cv.salva_template(self.cartella, modifica)["problemi"])
+        self.assertRaises(cv.Conflitto, cv.salva_template, self.cartella, modifica)
+        self.assertRaises(cv.ErroreCV, cv.salva_template, self.cartella, modifica | {"file": "../../cv.json"})
+        self.assertRaises(cv.ErroreCV, cv.salva_template, self.cartella, modifica | {"id": "classico"})
+        dati = esempio()
+        dati["candidature"][0]["modifiche"]["template"] = nome
+        cv.scrivi(self.cartella, dati)
+        with self.assertRaisesRegex(cv.ErroreCV, "Acme"):
+            cv.elimina_template(self.cartella, nome)
+        cv.scrivi(self.cartella, esempio())
+        cv.elimina_template(self.cartella, nome)
+        self.assertRaises(cv.ErroreCV, cv.elimina_template, self.cartella, "classico")
+
+    def test_esempio_non_modificabile(self):
+        self.assertRaises(cv.ErroreCV, cv.duplica_template, cv.RADICE / "esempio", "classico", "x")
+
+    @unittest.skipUnless(shutil.which("latexmk"), "serve una distribuzione TeX")
+    def test_i_template_pronti_stampano_tutto(self):
+        dati, _ = cv.leggi(cv.RADICE / "esempio")
+        dati["dati"].update(email="a_b@example.com", datanascita="01/01/2000", nazionalita=testo("Italiana & altro", "Italian"))
+        ambito = dati["ambiti"][0]
+        ambito.update(sezioni=list(cv.SEZIONI), anagrafica={"it": True, "en": True}, privacy={"it": True, "en": True},
+                      voci={sezione: [voce["id"] for voce in voci] for sezione, voci in dati["archivio"].items()})
+        cartella = cv.RADICE / "build" / "test"  # crea_pdf lavora con percorsi dentro la cartella principale
+        shutil.rmtree(cartella, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, cartella, ignore_errors=True)
+
+        def crea(lavoro):
+            template, lingua = lavoro
+            copia = copy.deepcopy(dati)
+            copia["ambiti"][0].update(id=template, template=template)
+            copia["candidature"] = []
+            return cv.crea_pdf(cartella, copia, template, lingua)["non_stampati"]
+
+        lavori = [(template, lingua) for template in cv.cartelle_template(cartella) for lingua in cv.LINGUE]
+        with ThreadPoolExecutor(4) as gruppo:
+            for lavoro, persi in zip(lavori, gruppo.map(crea, lavori)):
+                self.assertEqual(persi, [], lavoro)
 
 
 class TestTraduzioni(unittest.TestCase):
@@ -124,7 +291,7 @@ class TestTraduzioni(unittest.TestCase):
 
     def test_segnala_quelle_da_rivedere(self):
         generatore = cv.Generatore(esempio(), "generale", "en", cv.RADICE)
-        generatore.genera()
+        generatore.dati()
         self.assertIn("Till", [voce["en"] for voce in generatore.da_rivedere])
 
 
@@ -139,6 +306,7 @@ class TestValidazione(unittest.TestCase):
             lambda d: d["candidature"][0].update(id="generale"),
             lambda d: d["archivio"]["esperienza"][1].update(id="bar"),
             lambda d: d.pop("archivio"),
+            lambda d: d["ambiti"][0].update(template="../fuori"),
         ]
         for rovina in casi:
             dati = copy.deepcopy(esempio())
@@ -188,7 +356,8 @@ class TestServer(unittest.TestCase):
         self.assertEqual(self.chiama("/")[0], 200)
 
     def test_percorsi_fuori_dalla_cartella(self):
-        for percorso in ("/../cv.py", "/pdf/../../cv/it/x.pdf", "/cv.json"):
+        for percorso in ("/../cv.py", "/pdf/../../cv/it/x.pdf", "/cv.json", "/prova/it/../x.pdf",
+                         "/api/template/../cv"):
             self.assertEqual(self.chiama(percorso)[0], 404)
 
 

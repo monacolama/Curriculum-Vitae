@@ -1,0 +1,71 @@
+%> nota Una colonna, titoli blu. Il più leggibile per i software di selezione (ATS).
+% I colori e gli spazi si cambiano all'inizio di cv.cls.
+\documentclass[<<babel>>]{cv}
+\nome{<<nome>>}
+\ruolo{<<ruolo>>}
+\email{<<email>>}
+\telefono{<<telefono>>}
+\citta{<<citta>>}
+\linkedin{<<linkedin>>}
+\github{<<github>>}
+\sito{<<sito>>}
+\datanascita{<<datanascita>>}
+\nazionalita{<<nazionalita>>}
+\foto{<<foto>>}
+
+\begin{document}
+\intestazione
+
+%> sezioni
+\sezione{<<sezione>>}
+  %> voci profilo interessi referenze
+<<testo>>\par
+  %> fine
+  %> voci competenze lingue altro
+    %> se titolo
+\competenza{<<titolo>>}{<<testo>>}
+    %> altrimenti
+<<testo>>\par
+    %> fine
+  %> fine
+  %> voci certificazioni corsi premi
+\vocebreve{<<titolo>>}{<<ente>>}{<<date>>}
+  %> fine
+  %> voci pubblicazioni
+    %> se prima
+\begin{itemize}
+    %> fine
+  \item {%
+    %> se testo
+    <<testo>>, %
+    %> fine
+    \textit{<<titolo>>}%
+    %> se ente
+    , <<ente>>%
+    %> fine
+    %> se date
+    , <<date>>%
+    %> fine
+    .}
+    %> se ultima
+\end{itemize}
+    %> fine
+  %> fine
+  %> voci
+\begin{voce}{<<titolo>>}{<<ente>>}{<<luogo>>}{<<date>>}
+  <<testo>>
+    %> se punti
+  \begin{itemize}
+      %> punti
+    \item {<<punto>>}
+      %> fine
+  \end{itemize}
+    %> fine
+\end{voce}
+
+  %> fine
+%> fine
+%> se privacy
+\privacy{<<privacy>>}
+%> fine
+\end{document}

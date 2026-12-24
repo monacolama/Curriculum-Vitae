@@ -9,6 +9,7 @@ import argparse
 import collections
 import copy
 import hashlib
+import io
 import json
 import os
 import re
@@ -18,13 +19,17 @@ import sys
 import threading
 import unicodedata
 import webbrowser
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import unquote, urlsplit
+
+from segnaposto import CAMPI as SEGNAPOSTO, CAMPO, RIGA, ErroreTemplate, Template
 
 RADICE = Path(__file__).resolve().parent
 LINGUE = {"it": "italian", "en": "english"}
+PREDEFINITO = "classico"  # il template di chi non ne ha scelto uno
 
 # Generi dei campi:
 #   tradotto  italiano obbligatorio, inglese tradotto in automatico
@@ -65,22 +70,31 @@ CAMPI = {
     "testo": [("testo", "Testo", "tradotto")],
 }
 
-# Le chiavi sono quelle di \sezione in cv.cls. Il profilo sta negli ambiti.
+# Titolo, tipo delle voci e titolo inglese. Il profilo non ha voci: sta negli ambiti.
 SEZIONI = {
-    "profilo": ("Profilo", None),
-    "esperienza": ("Esperienza lavorativa", "voce"),
-    "istruzione": ("Istruzione e formazione", "voce"),
-    "progetti": ("Progetti", "voce"),
-    "competenze": ("Competenze", "gruppo"),
-    "certificazioni": ("Certificazioni", "breve"),
-    "corsi": ("Corsi", "breve"),
-    "lingue": ("Lingue", "lingua"),
-    "volontariato": ("Volontariato", "voce"),
-    "pubblicazioni": ("Pubblicazioni", "pubblicazione"),
-    "premi": ("Premi e riconoscimenti", "breve"),
-    "interessi": ("Interessi", "testo"),
-    "referenze": ("Referenze", "testo"),
-    "altro": ("Altre informazioni", "gruppo"),
+    "profilo": ("Profilo", None, "Profile"),
+    "esperienza": ("Esperienza lavorativa", "voce", "Work experience"),
+    "istruzione": ("Istruzione e formazione", "voce", "Education"),
+    "progetti": ("Progetti", "voce", "Projects"),
+    "competenze": ("Competenze", "gruppo", "Skills"),
+    "certificazioni": ("Certificazioni", "breve", "Certifications"),
+    "corsi": ("Corsi", "breve", "Courses"),
+    "lingue": ("Lingue", "lingua", "Languages"),
+    "volontariato": ("Volontariato", "voce", "Volunteering"),
+    "pubblicazioni": ("Pubblicazioni", "pubblicazione", "Publications"),
+    "premi": ("Premi e riconoscimenti", "breve", "Awards"),
+    "interessi": ("Interessi", "testo", "Interests"),
+    "referenze": ("Referenze", "testo", "References"),
+    "altro": ("Altre informazioni", "gruppo", "Additional information"),
+}
+
+PRIVACY = {
+    "it": "Autorizzo il trattamento dei dati personali contenuti nel presente curriculum ai sensi del D.Lgs. 196/2003, "
+          "come modificato dal D.Lgs. 101/2018, e del Regolamento (UE) 2016/679 (GDPR), ai fini della ricerca e "
+          "selezione del personale.",
+    "en": "I authorise the processing of the personal data contained in this CV under Italian Legislative Decree "
+          "196/2003, as amended by Legislative Decree 101/2018, and Regulation (EU) 2016/679 (GDPR), for recruitment "
+          "purposes.",
 }
 
 DATI = [
@@ -94,6 +108,10 @@ DATI = [
     ("datanascita", "Data di nascita", "semplice"),
     ("nazionalita", "Nazionalità", "tradotto"),
 ]
+
+
+# Gli id diventano nomi di cartelle: niente "/" o "..".
+ID = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 
 
 class ErroreCV(Exception):
@@ -154,14 +172,14 @@ def valida(cv):
     documenti = set()
     ambiti = {ambito.get("id") for ambito in cv["ambiti"]}
     for documento in cv["ambiti"] + cv["candidature"]:
-        # L'id diventa il nome di una cartella: niente "/" o ".."
         nome = str(documento.get("id", ""))
-        controlla(re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", nome), f"Id non valido: \"{nome}\"")
+        controlla(ID.fullmatch(nome), f"Id non valido: \"{nome}\"")
         controlla(nome not in documenti, f"L'id {nome} è usato due volte.")
         documenti.add(nome)
         scelte = documento if nome in ambiti else documento.get("modifiche", {})
         for sezione in scelte.get("sezioni", []):
             controlla(sezione in SEZIONI, f"Sezione sconosciuta in {nome}: {sezione}")
+        controlla(ID.fullmatch(str(scelte.get("template", PREDEFINITO))), f"Template non valido in {nome}.")
     for candidatura in cv["candidature"]:
         controlla(candidatura.get("ambito") in ambiti,
                   f"La candidatura {candidatura['id']} usa un ambito che non esiste.")
@@ -289,11 +307,11 @@ def latex(testo):
         riga = " ".join(riga.split())
         if riga:
             righe.append("".join(SPECIALI.get(c, c) for c in riga))
-    return r"\par ".join(righe)
+    return r"\endgraf ".join(righe)  # come \par, ma ammesso anche negli argomenti dei comandi
 
 
 def contatto(valore, nome, prefisso=""):
-    """Email, sito e nomi utente: cv.cls li usa anche come link, quindi vanno lasciati intatti."""
+    """Email, sito e nomi utente: i template li usano anche come link: niente spazi o caratteri speciali."""
     valore = re.sub(r"^https?://", "", str(valore or "").strip())
     if prefisso:
         valore = re.sub(r"^(www\.)?" + re.escape(prefisso), "", valore)
@@ -314,7 +332,7 @@ def collegamento(indirizzo):
 
 
 class Generatore:
-    """Scrive il .tex di un CV in una lingua."""
+    """Prepara i dati di un CV in una lingua, gia' scritti in LaTeX, per riempire un template."""
 
     def __init__(self, cv, id_documento, lingua, cartella):
         self.cv = cv
@@ -343,104 +361,314 @@ class Generatore:
     def attivo(self, opzione):
         return bool(self.scelte.get(opzione, {}).get(self.lingua))
 
-    def genera(self):
+    def scegli(self, italiano, inglese):
+        return italiano if self.lingua == "it" else inglese
+
+    def dati(self):
+        """I valori dei segnaposto: i nomi sono quelli di segnaposto.CAMPI."""
         dati = self.cv["dati"]
         if not str(dati.get("nome", "")).strip():
             raise ErroreCV("Scrivi nome e cognome in \"I miei dati\".")
-        opzioni = LINGUE[self.lingua]
-        righe = []
-        if self.attivo("foto"):
-            foto = trova_foto(self.cartella)
-            if not foto:
-                raise ErroreCV("Hai scelto di inserire la foto, ma non l'hai ancora caricata.")
-            opzioni += ",foto"
-            righe.append(r"\foto{%s}" % foto.relative_to(RADICE).as_posix())
+        foto = trova_foto(self.cartella) if self.attivo("foto") else None
+        if self.attivo("foto") and not foto:
+            raise ErroreCV("Hai scelto di inserire la foto, ma non l'hai ancora caricata.")
 
         rif = {"sezione": "dati"}
-        righe += [
-            r"\nome{%s}" % latex(dati["nome"]),
-            r"\ruolo{%s}" % self.testo(self.scelte, "ruolo", "Ruolo", rif={"sezione": "scelte"}),
-            r"\email{%s}" % contatto(dati.get("email"), "Email"),
-            r"\telefono{%s}" % latex(dati.get("telefono")),
-            r"\citta{%s}" % self.testo(dati, "citta", "Città", rif=rif),
-            r"\linkedin{%s}" % contatto(dati.get("linkedin"), "LinkedIn", "linkedin.com/in/"),
-            r"\github{%s}" % contatto(dati.get("github"), "GitHub", "github.com/"),
-            r"\sito{%s}" % contatto(dati.get("sito"), "Sito"),
-        ]
-        if self.attivo("anagrafica"):
-            righe += [
-                r"\datanascita{%s}" % latex(dati.get("datanascita")),
-                r"\nazionalita{%s}" % self.testo(dati, "nazionalita", "Nazionalità", rif=rif),
-            ]
-        corpo = [self.sezione(chiave) for chiave in self.scelte.get("sezioni", [])]
-        if self.attivo("privacy"):
-            corpo.append("\\privacy\n")
+        anagrafica = self.attivo("anagrafica")
+        valori = {
+            "nome": latex(dati["nome"]),
+            "ruolo": self.testo(self.scelte, "ruolo", "Ruolo", rif={"sezione": "scelte"}),
+            "email": latex(contatto(dati.get("email"), "Email")),
+            "telefono": latex(dati.get("telefono")),
+            "citta": self.testo(dati, "citta", "Città", rif=rif),
+            "linkedin": latex(contatto(dati.get("linkedin"), "LinkedIn", "linkedin.com/in/")),
+            "github": latex(contatto(dati.get("github"), "GitHub", "github.com/")),
+            "sito": latex(contatto(dati.get("sito"), "Sito")),
+            "datanascita": latex(dati.get("datanascita")) if anagrafica else "",
+            "nazionalita": self.testo(dati, "nazionalita", "Nazionalità", rif=rif) if anagrafica else "",
+            "foto": foto.name if foto else "",
+            "privacy": latex(PRIVACY[self.lingua]) if self.attivo("privacy") else "",
+            "lingua": self.lingua, "babel": LINGUE[self.lingua],
+            "italiano": self.lingua == "it", "inglese": self.lingua == "en",
+        }
+        valori["contatti"] = [
+            {"etichetta": etichetta, "valore": mostrato + valori[campo], "url": indirizzo and indirizzo + valori[campo]}
+            for campo, etichetta, mostrato, indirizzo in (
+                ("email", "Email", "", "mailto:"),
+                ("telefono", self.scegli("Telefono", "Phone"), "", ""),
+                ("citta", self.scegli("Città", "City"), "", ""),
+                ("linkedin", "LinkedIn", "linkedin.com/in/", "https://www.linkedin.com/in/"),
+                ("github", "GitHub", "github.com/", "https://github.com/"),
+                ("sito", self.scegli("Sito", "Website"), "", "https://"),
+                ("datanascita", self.scegli("Data di nascita", "Date of birth"), "", ""),
+                ("nazionalita", self.scegli("Nazionalità", "Nationality"), "", ""),
+            ) if valori[campo]]
+        sezioni = [self.sezione(chiave) for chiave in self.scelte.get("sezioni", [])]
+        valori["sezioni"] = [sezione for sezione in sezioni if sezione["voci"]]
         if self.mancanti:
             raise ErroreCV("Manca l'inglese in:\n" + "\n".join(self.mancanti))
-        return "\n".join([
-            "% File generato da cv.py: non modificarlo, le modifiche andrebbero perse.",
-            r"\documentclass[%s]{cv}" % opzioni, *righe, "",
-            r"\begin{document}", r"\intestazione", "",
-            *[parte for parte in corpo if parte],
-            r"\end{document}", "",
-        ])
+        return valori
 
     def sezione(self, chiave):
-        titolo, tipo = SEZIONI[chiave]
+        titolo, tipo, inglese = SEZIONI[chiave]
         if chiave == "profilo":
-            contenuto = self.testo(self.scelte, "profilo", titolo, rif={"sezione": "scelte"})
+            voci = [{"testo": self.testo(self.scelte, "profilo", titolo, rif={"sezione": "scelte"})}]
         else:
             scelti = set(self.scelte.get("voci", {}).get(chiave, []))
-            voci = [voce for voce in self.cv["archivio"].get(chiave, []) if voce["id"] in scelti]
-            pezzi = [getattr(self, "_" + tipo)(voce, titolo, {"sezione": chiave, "id": voce["id"]}) for voce in voci]
-            contenuto = "\n".join(pezzo for pezzo in pezzi if pezzo)
-            if tipo == "pubblicazione" and contenuto:
-                contenuto = "\\begin{itemize}\n%s\n\\end{itemize}" % contenuto
-        return "\\sezione{%s}\n%s\n" % (chiave, contenuto) if contenuto else ""
+            voci = [getattr(self, "_" + tipo)(voce, titolo, {"sezione": chiave, "id": voce["id"]})
+                    for voce in self.cv["archivio"].get(chiave, []) if voce["id"] in scelti]
+        return {"chiave": chiave, "sezione": self.scegli(titolo, inglese),
+                "voci": [self.completa(voce) for voce in voci if voce.get("titolo") or voce.get("testo")]}
+
+    @staticmethod
+    def completa(voce):
+        """Tutti i tipi di voce hanno gli stessi campi: a un template basta un solo formato."""
+        voce = {campo: voce.get(campo, "") for campo in ("titolo", "ente", "luogo", "inizio", "fine", "testo", "link")} | {
+            "punti": [{"punto": punto} for punto in voce.get("punti", [])]}
+        voce["dove"] = ", ".join(parte for parte in (voce["ente"], voce["luogo"]) if parte)
+        voce["date"] = " -- ".join(data for data in (voce["inizio"], voce["fine"]) if data)
+        return voce
 
     def _voce(self, voce, dove, rif):
         titolo = self.testo(voce, "titolo", dove, rif=rif)
-        inizio = latex(voce.get("inizio"))
-        fine = r"\incorso" if voce.get("incorso") else latex(voce.get("fine"))
-        date = " -- ".join(data for data in (inizio, fine) if data)
-        righe = [r"\begin{voce}{%s}{%s}{%s}{%s}" % (
-            titolo, self.testo(voce, "ente", dove, "nome"), self.testo(voce, "luogo", dove, "nome"), date)]
-        descrizione = self.testo(voce, "testo", f"{dove}, descrizione", rif=rif)
-        if descrizione:
-            righe.append("  " + descrizione)
+        if not titolo:
+            return {}
         nascosti = set(self.scelte.get("punti_nascosti", []))
         punti = [self.testo(punto, "testo", dove, rif=rif)
                  for punto in voce.get("punti", []) if punto["id"] not in nascosti]
-        if str(voce.get("link") or "").strip():
-            punti.append("Link: " + collegamento(voce["link"]))
-        punti = [r"    \item {%s}" % punto for punto in punti if punto]
-        if punti:
-            righe += [r"  \begin{itemize}", *punti, r"  \end{itemize}"]
-        return "\n".join([*righe, "\\end{voce}\n"]) if titolo else ""
+        return {
+            "titolo": titolo,
+            "ente": self.testo(voce, "ente", dove, "nome"), "luogo": self.testo(voce, "luogo", dove, "nome"),
+            "inizio": latex(voce.get("inizio")),
+            "fine": self.scegli("in corso", "present") if voce.get("incorso") else latex(voce.get("fine")),
+            "testo": self.testo(voce, "testo", f"{dove}, descrizione", rif=rif),
+            "punti": [punto for punto in punti if punto],
+            "link": collegamento(voce["link"]) if str(voce.get("link") or "").strip() else "",
+        }
 
     def _breve(self, voce, dove, rif):
         titolo = self.testo(voce, "titolo", dove, rif=rif)
-        return r"\vocebreve{%s}{%s}{%s}" % (
-            titolo, self.testo(voce, "ente", dove, "nome"), latex(voce.get("data"))) if titolo else ""
+        return {"titolo": titolo, "ente": self.testo(voce, "ente", dove, "nome"),
+                "fine": latex(voce.get("data"))} if titolo else {}
 
     def _gruppo(self, voce, dove, rif):
-        categoria = self.testo(voce, "categoria", dove, rif=rif)
-        elenco = self.testo(voce, "elenco", dove, rif=rif)
-        return r"\competenza{%s}{%s}" % (categoria, elenco) if categoria else (elenco and elenco + r"\par")
+        return {"titolo": self.testo(voce, "categoria", dove, rif=rif), "testo": self.testo(voce, "elenco", dove, rif=rif)}
 
     def _lingua(self, voce, dove, rif):
-        campi = tuple(self.testo(voce, campo, dove, rif=rif) for campo in ("lingua", "livello", "certificazione"))
-        return r"\lingua{%s}{%s}{%s}" % campi if campi[0] else ""
+        lingua, livello, certificazione = (
+            self.testo(voce, campo, dove, rif=rif) for campo in ("lingua", "livello", "certificazione"))
+        livello = " ".join(parte for parte in (livello, certificazione and f"({certificazione})") if parte)
+        return {"titolo": lingua, "testo": livello} if lingua else {}
 
     def _pubblicazione(self, voce, dove, rif):
         titolo = self.testo(voce, "titolo", dove, "nome")
-        parti = [latex(voce.get("autori")), titolo and r"\textit{%s}" % titolo,
-                 self.testo(voce, "rivista", dove, "nome"), latex(voce.get("data"))]
-        return r"  \item {%s.}" % ", ".join(parte for parte in parti if parte) if titolo else ""
+        return {"titolo": titolo, "ente": self.testo(voce, "rivista", dove, "nome"),
+                "fine": latex(voce.get("data")), "testo": latex(voce.get("autori"))} if titolo else {}
 
     def _testo(self, voce, dove, rif):
-        testo = self.testo(voce, "testo", dove, rif=rif)
-        return testo and testo + r"\par"
+        return {"testo": self.testo(voce, "testo", dove, rif=rif)}
+
+
+# ---------------------------------------------------------------- Template
+MODIFICABILI = (".tex", ".cls", ".sty")
+LIMITE_ZIP = 50 * 1024 * 1024
+
+
+def cartelle_template(cartella):
+    """I template pronti e quelli caricati da chi usa il modulo: {id: cartella}."""
+    trovati = {}
+    for radice in (RADICE / "template", cartella / "template"):
+        for template in sorted(radice.glob("*")) if radice.is_dir() else []:
+            if template.is_dir() and ID.fullmatch(template.name):
+                trovati.setdefault(template.name, template)
+    return trovati
+
+
+def trova_template(cartella, id_template):
+    trovata = cartelle_template(cartella).get(id_template)
+    if not trovata:
+        raise ErroreCV(f"Non trovo il template \"{id_template}\": scegline un altro in \"Aspetto\".")
+    return trovata
+
+
+def leggi_file(template):
+    """I file di testo del template: {percorso relativo: contenuto}."""
+    file = {}
+    for percorso in sorted(template.rglob("*")):
+        if percorso.suffix.lower() in MODIFICABILI and percorso.is_file():
+            nome = percorso.relative_to(template).as_posix()
+            try:
+                file[nome] = percorso.read_bytes().decode("utf-8")
+            except UnicodeDecodeError:
+                raise ErroreCV(f"Il file {nome} del template non è in UTF-8: salvalo di nuovo con questa codifica.")
+    return file
+
+
+def file_principale(file):
+    """Il .tex da compilare. Se ce n'e' piu' d'uno, quello in cui sono stati messi i segnaposto."""
+    candidati = [nome for nome, testo in file.items()
+                 if nome.endswith(".tex") and re.search(r"^[^%\n]*\\documentclass", testo, re.M)]
+    if not candidati:
+        raise ErroreCV("Nel template manca un file .tex con \\documentclass.")
+    preferiti = ["main.tex", "template.tex", "cv.tex", "resume.tex"]
+    return min(candidati, key=lambda nome: (
+        not CAMPO.search(file[nome]) and not any(map(RIGA.match, file[nome].splitlines())), nome.count("/"),
+        preferiti.index(nome) if nome in preferiti else len(preferiti), nome))
+
+
+def analizza(file):
+    return Template({nome: testo for nome, testo in file.items() if nome.endswith(".tex")}, SEZIONI)
+
+
+def motore(file, principale):
+    """L'opzione di latexmk: XeLaTeX se il template lo chiede o se usa i font del computer.
+
+    LuaLaTeX no: un template potrebbe usarlo per scrivere file sul computer.
+    """
+    indicato = re.search(r"^%\s*!\s*TeX\s+(?:TS-)?program\s*=\s*(\w+)", file[principale], re.M | re.I)
+    if indicato:
+        return "-pdf" if indicato[1].lower() == "pdflatex" else "-pdfxe"
+    font = any(re.search(r"^[^%\n]*\\(usepackage|RequirePackage)[^%\n]*\{[^}]*fontspec", testo, re.M) for testo in file.values())
+    return "-pdfxe" if font else "-pdf"
+
+
+def elenco_template(cartella):
+    elenco = []
+    for nome, template in cartelle_template(cartella).items():
+        try:
+            nota = analizza(leggi_file(template)).nota
+        except (ErroreCV, ErroreTemplate):
+            nota = ""
+        elenco.append({"id": nome, "nome": nome.replace("-", " ").capitalize(), "nota": nota,
+                       "mio": template.parent != RADICE / "template"})
+    return elenco
+
+
+def impronta(testo):
+    return hashlib.sha256(testo.encode()).hexdigest()
+
+
+def problemi_template(file):
+    """Quello che impedisce al template di funzionare, da mostrare mentre lo si adatta."""
+    try:
+        template = analizza(file)
+        principale = file_principale(file)
+    except ErroreTemplate as errore:
+        return errore.problemi
+    except ErroreCV as errore:
+        return [{"testo": str(errore)}]
+    if template.vuoto:
+        return [{"file": principale, "testo": "Non c'è ancora nessun segnaposto: il PDF mostra i testi "
+                                              "dell'autore del template, non i tuoi."}]
+    return []
+
+
+def apri_template(cartella, id_template):
+    template = trova_template(cartella, id_template)
+    file = leggi_file(template)
+    try:
+        principale = file_principale(file)
+    except ErroreCV:
+        principale = next(iter(file), "")
+    return {"id": id_template, "mio": template.parent != RADICE / "template", "principale": principale,
+            "file": {nome: {"testo": testo, "revisione": impronta(testo)} for nome, testo in file.items()},
+            "problemi": problemi_template(file)}
+
+
+def template_mio(cartella, id_template):
+    template = trova_template(cartella, id_template)
+    if template.parent == RADICE / "template":
+        raise ErroreCV("I template già pronti non si modificano: duplicalo e lavora sulla copia.")
+    return template
+
+
+def salva_template(cartella, richiesta):
+    template = template_mio(cartella, richiesta["id"])
+    file = leggi_file(template)
+    nome, testo = richiesta["file"], str(richiesta["testo"])
+    if nome not in file:  # solo file che esistono gia': cosi' il percorso non puo' uscire dalla cartella
+        raise ErroreCV("Questo file non fa parte del template.")
+    if impronta(file[nome]) != richiesta["revisione"]:
+        raise Conflitto(f"{nome} è stato modificato altrove dopo l'apertura di questa pagina.")
+    (template / nome).write_bytes(testo.encode())
+    file[nome] = testo
+    return {"revisione": impronta(testo), "problemi": problemi_template(file)}
+
+
+def nuovo_template(cartella, nome, riempi):
+    """Crea la cartella di un template; `riempi` ci mette i file. Se qualcosa va storto non resta niente."""
+    if cartella.name == "esempio":
+        raise ErroreCV("Prima crea il tuo CV: la cartella di esempio finisce nella repo pubblica.")
+    semplice = unicodedata.normalize("NFKD", nome).encode("ascii", "ignore").decode().lower()
+    base = "-".join(re.findall(r"[a-z0-9]+", semplice))[:40].strip("-") or "template"
+    usati, id_template, numero = cartelle_template(cartella), base, 2
+    while id_template in usati:
+        id_template, numero = f"{base}-{numero}", numero + 1
+    provvisoria = cartella / "template" / ".nuovo"
+    shutil.rmtree(provvisoria, ignore_errors=True)
+    provvisoria.mkdir(parents=True)
+    try:
+        riempi(provvisoria)
+        file_principale(leggi_file(provvisoria))
+        provvisoria.rename(cartella / "template" / id_template)
+    finally:
+        shutil.rmtree(provvisoria, ignore_errors=True)
+    return id_template
+
+
+def carica_template(cartella, nome_file, contenuto):
+    """Un .tex oppure uno .zip, come quello che si scarica da Overleaf."""
+    nome = PurePosixPath(nome_file.replace("\\", "/")).stem
+
+    def riempi(destinazione):
+        if not contenuto.startswith(b"PK\x03\x04"):
+            if not nome_file.lower().endswith(".tex"):
+                raise ErroreCV("Il template deve essere un file .tex oppure uno .zip.")
+            (destinazione / "main.tex").write_bytes(contenuto)
+            return
+        try:
+            with zipfile.ZipFile(io.BytesIO(contenuto)) as archivio:
+                estrai(archivio, destinazione)
+        except (zipfile.BadZipFile, RuntimeError, NotImplementedError, OSError):
+            raise ErroreCV("Non riesco ad aprire questo zip: è rovinato o protetto da password.")
+
+    return nuovo_template(cartella, nome, riempi)
+
+
+def estrai(archivio, destinazione):
+    """Lo zip viene da Internet: niente percorsi che escono dalla cartella, file nascosti o archivi enormi."""
+    voci = []
+    for voce in archivio.infolist():
+        percorso = PurePosixPath(voce.filename.replace("\\", "/"))
+        if percorso.is_absolute() or ".." in percorso.parts or ":" in voce.filename:
+            raise ErroreCV("Questo zip contiene percorsi non ammessi.")
+        nascosto = any(parte.startswith(".") or parte == "__MACOSX" for parte in percorso.parts)
+        if not voce.is_dir() and not nascosto and percorso.name.lower() != "latexmkrc":
+            voci.append((voce, percorso))
+    if len(voci) > 500 or sum(voce.file_size for voce, _ in voci) > LIMITE_ZIP:
+        raise ErroreCV("Questo zip è troppo grande per essere un template.")
+    # Spesso lo zip contiene una sola cartella con dentro tutto il resto.
+    while voci and all(len(p.parts) > 1 for _, p in voci) and len({p.parts[0] for _, p in voci}) == 1:
+        voci = [(voce, PurePosixPath(*percorso.parts[1:])) for voce, percorso in voci]
+    for voce, percorso in voci:
+        file = destinazione / percorso
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(archivio.read(voce))
+
+
+def duplica_template(cartella, id_template, nome):
+    origine = trova_template(cartella, id_template)
+    return nuovo_template(cartella, nome, lambda destinazione: shutil.copytree(origine, destinazione, dirs_exist_ok=True))
+
+
+def elimina_template(cartella, id_template):
+    template = template_mio(cartella, id_template)
+    cv, _ = leggi(cartella)
+    usi = [d.get("nome") or d.get("azienda") or d["id"] for d in cv["ambiti"] + cv["candidature"]
+           if d.get("template", d.get("modifiche", {}).get("template")) == id_template]
+    if usi:
+        raise ErroreCV(f"Il template è usato da: {', '.join(usi)}. Prima scegline un altro lì.")
+    shutil.rmtree(template)
 
 
 # ---------------------------------------------------------------- PDF
@@ -457,52 +685,93 @@ def file_pdf(cartella, cv, id_documento, lingua):
     return cartella / "pdf" / id_documento / f"{nome}_CV_{lingua}.pdf"
 
 
-def errore_latex(registro):
+def errore_latex(registro, origini):
+    """Il primo errore del registro, con la riga del template invece di quella del file riempito."""
+    trovato = re.search(r"^(?:! |(\S[^:\n]*):(\d+): )(.+)$", registro, re.M)
+    dove = ""
+    if trovato and trovato[2]:
+        nome, riga = trovato[1].removeprefix("./"), int(trovato[2])
+        righe = origini.get(nome)
+        if righe:
+            riga = righe[min(riga, len(righe)) - 1]
+        dove = f" ({nome}, riga {riga})"
     carattere = re.search(r"Unicode character (\S+)", registro)
     if carattere:
-        return f"Il carattere \"{carattere[1]}\" non si può stampare nel CV: toglilo o sostituiscilo."
+        return f"Il carattere \"{carattere[1]}\" non si può stampare con questo template: toglilo o sostituiscilo."
     mancante = re.search(r"File `([^']+)' not found", registro)
     if mancante:
-        return f"Nella distribuzione TeX manca il file {mancante[1]}."
-    riga = re.search(r"^(?:!|\S+:\d+:) (.+)$", registro, re.M)
-    return "LaTeX non è riuscito a creare il PDF" + (f": {riga[1]}" if riga else ".")
+        return f"Manca il file {mancante[1]}: non è nel template né nella distribuzione TeX."
+    return "LaTeX non è riuscito a creare il PDF" + (f": {trovato[3]}{dove}" if trovato else ".")
 
 
 # Lo stesso CV non va compilato due volte insieme; CV diversi si'.
 blocchi_latex = collections.defaultdict(threading.Lock)
 
 
-def crea_pdf(cartella, cv, id_documento, lingua):
+def prepara(build, template, id_template, foto):
+    """Copia il template in una cartella tutta sua: i percorsi relativi funzionano e l'originale non cambia."""
+    segno = build / ".template"
+    if build.exists() and (not segno.exists() or segno.read_text() != id_template):
+        shutil.rmtree(build)  # i file intermedi di un altro template darebbero errori
+    shutil.copytree(template, build, dirs_exist_ok=True)
+    segno.write_text(id_template)
+    if foto:
+        shutil.copyfile(foto, build / foto.name)
+
+
+def crea_pdf(cartella, cv, id_documento, lingua, prova=None):
+    """Crea il PDF. Con `prova` usa quel template e lascia stare il PDF vero."""
     generatore = Generatore(cv, id_documento, lingua, cartella)
-    sorgente = generatore.genera()
+    dati = generatore.dati()
+    id_template = prova or generatore.scelte.get("template", PREDEFINITO)
+    template = trova_template(cartella, id_template)
+    file = leggi_file(template)
+    principale = file_principale(file)
+    try:
+        modello = analizza(file)
+    except ErroreTemplate as errore:
+        raise ErroreCV(f"Il template \"{id_template}\" va corretto.\n{errore}")
+    if "link" not in modello.usati:  # chi non ha un posto per il link lo ritrova fra i punti
+        for voce in (voce for sezione in dati["sezioni"] for voce in sezione["voci"] if voce["link"]):
+            voce["punti"].append({"punto": "Link: " + voce["link"]})
+            voce["link"] = ""
+    testi, origini = modello.riempi(dati)
     if not shutil.which("latexmk"):
         raise ErroreCV("Non trovo latexmk: installa MacTeX o TeX Live.")
-    # Percorsi relativi alla cartella principale: LaTeX trova cv.cls e non incontra spazi.
-    build = (cartella / "build").relative_to(RADICE)
-    base = build / f"{id_documento}-{lingua}"
-    with blocchi_latex[str(base)]:
-        (RADICE / build).mkdir(exist_ok=True)
-        (RADICE / f"{base}.tex").write_text(sorgente, encoding="utf-8")
+
+    build = cartella / "build" / (f"_prova-{lingua}" if prova else f"{id_documento}-{lingua}")
+    with blocchi_latex[str(build)]:
+        prepara(build, template, id_template, trova_foto(cartella) if dati["foto"] else None)
+        for nome, testo in testi.items():
+            (build / nome).write_text(testo, encoding="utf-8")
+        log = build / f"{Path(principale).stem}.log"
+        log.unlink(missing_ok=True)
         try:
+            # -norc: un template scaricato non deve poter configurare latexmk, che esegue codice Perl.
             esito = subprocess.run(
-                ["latexmk", "-pdf", "-interaction=nonstopmode", "-halt-on-error",
-                 "-latexoption=-no-shell-escape", f"-outdir={build.as_posix()}", f"{base.as_posix()}.tex"],
-                cwd=RADICE, capture_output=True, timeout=180,
-                env={**os.environ, "max_print_line": "10000"})  # righe del registro mai spezzate
+                ["latexmk", "-norc", motore(file, principale), "-g", "-interaction=nonstopmode", "-halt-on-error",
+                 "-file-line-error", "-latexoption=-no-shell-escape", principale],
+                cwd=build, capture_output=True, timeout=180,
+                env={**os.environ, "openout_any": "p", "max_print_line": "10000"})  # righe del registro mai spezzate
         except subprocess.TimeoutExpired:
             raise ErroreCV("LaTeX ci sta mettendo troppo: generazione interrotta.")
-        log = RADICE / f"{base}.log"
         registro = log.read_text(encoding="utf-8", errors="replace") if log.exists() else ""
         if esito.returncode:
-            raise ErroreCV(errore_latex(registro))
-        destinazione = file_pdf(cartella, cv, id_documento, lingua)
-        destinazione.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(RADICE / f"{base}.pdf", destinazione)
+            for ausiliario in build.rglob("*.aux"):  # rimasto a meta': rovinerebbe anche la prossima prova
+                ausiliario.unlink()
+            raise ErroreCV(errore_latex(registro, origini))
+        prodotto = build / f"{Path(principale).stem}.pdf"
+        if not prova:
+            destinazione = file_pdf(cartella, cv, id_documento, lingua)
+            destinazione.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(prodotto, destinazione)
+            prodotto = destinazione
     pagine = re.search(r"Output written on .*?\((\d+) page", registro, re.S)
     return {
-        "file": destinazione.relative_to(RADICE).as_posix(),
+        "file": prodotto.relative_to(RADICE).as_posix(),
         "pagine": int(pagine[1]) if pagine else None,
         "da_rivedere": generatore.da_rivedere,
+        "non_stampati": [] if modello.vuoto else modello.non_stampati(dati),
     }
 
 
@@ -530,6 +799,7 @@ def crea_tutti(cartella):
                 print(f"ERRORE {nome} ({lingua}): {esito}")
                 continue
             note = f", traduzioni da rivedere: {len(esito['da_rivedere'])}" if esito["da_rivedere"] else ""
+            note += f", il template non stampa: {'; '.join(esito['non_stampati'])}" if esito["non_stampati"] else ""
             print(f"{esito['file']} ({esito['pagine']} pag.{note})")
     return errori
 
@@ -623,6 +893,14 @@ class Gestore(BaseHTTPRequestHandler):
             file = file_pdf(self.cartella, leggi(self.cartella)[0], pdf[1], pdf[2])
             if file.exists():
                 return self.rispondi(file.read_bytes(), "application/pdf")
+        prova = re.fullmatch(r"/prova/(it|en)/([A-Za-z0-9_. -]+\.pdf)", percorso)
+        if prova:
+            file = self.cartella / "build" / f"_prova-{prova[1]}" / prova[2]
+            if file.exists():
+                return self.rispondi(file.read_bytes(), "application/pdf")
+        template = re.fullmatch(r"/api/template/([a-z0-9-]+)", percorso)
+        if template:
+            return self.rispondi(apri_template(self.cartella, template[1]))
         self.rispondi({"errore": "Pagina non trovata."}, stato=404)
 
     def esegui(self, percorso):
@@ -633,6 +911,10 @@ class Gestore(BaseHTTPRequestHandler):
         corpo = self.rfile.read(lunghezza)
         if percorso == "/api/foto":
             return self.salva_foto(corpo)
+        if percorso == "/api/template/carica":
+            with self.blocco:
+                nuovo = carica_template(self.cartella, unquote(self.headers.get("X-Nome", "")), corpo)
+            return self.rispondi({"id": nuovo, "template": elenco_template(self.cartella)})
         if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
             raise ErroreCV("Richiesta non valida.")
         richiesta = json.loads(corpo or b"{}")
@@ -647,9 +929,22 @@ class Gestore(BaseHTTPRequestHandler):
             cv, _ = leggi(self.cartella)
             if richiesta["lingua"] not in LINGUE:
                 raise ErroreCV("Lingua sconosciuta.")
-            esito = crea_pdf(self.cartella, cv, richiesta["id"], richiesta["lingua"])
-            esito["url"] = f"/pdf/{richiesta['id']}/{richiesta['lingua']}/{Path(esito['file']).name}"
+            prova = richiesta.get("template")
+            esito = crea_pdf(self.cartella, cv, richiesta["id"], richiesta["lingua"], prova)
+            inizio = "/prova" if prova else f"/pdf/{richiesta['id']}"
+            esito["url"] = f"{inizio}/{richiesta['lingua']}/{Path(esito['file']).name}"
             return self.rispondi(esito)
+        if percorso == "/api/template/salva":
+            with self.blocco:
+                return self.rispondi(salva_template(self.cartella, richiesta))
+        if percorso == "/api/template/duplica":
+            with self.blocco:
+                nuovo = duplica_template(self.cartella, richiesta["id"], richiesta["nome"])
+            return self.rispondi({"id": nuovo, "template": elenco_template(self.cartella)})
+        if percorso == "/api/template/elimina":
+            with self.blocco:
+                elimina_template(self.cartella, richiesta["id"])
+            return self.rispondi({"template": elenco_template(self.cartella)})
         if percorso == "/api/nuovo":
             with self.blocco:
                 Gestore.cartella = crea_privato()
@@ -666,9 +961,10 @@ class Gestore(BaseHTTPRequestHandler):
         return {
             "cv": cv, "revisione": revisione, "foto": bool(trova_foto(self.cartella)),
             "esempio": self.cartella.name == "esempio", "problema_traduttore": traduttore,
+            "template": elenco_template(self.cartella), "template_predefinito": PREDEFINITO,
             "schema": {
-                "dati": DATI, "campi": CAMPI,
-                "sezioni": {chiave: {"titolo": titolo, "tipo": tipo} for chiave, (titolo, tipo) in SEZIONI.items()},
+                "dati": DATI, "campi": CAMPI, "segnaposto": SEGNAPOSTO,
+                "sezioni": {chiave: {"titolo": titolo, "tipo": tipo} for chiave, (titolo, tipo, _) in SEZIONI.items()},
             },
         }
 

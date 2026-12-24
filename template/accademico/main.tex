@@ -1,0 +1,85 @@
+%> nota Una colonna in bianco e nero, carattere con grazie e date a destra. Per università, ricerca e contesti formali.
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\input{glyphtounicode}
+\pdfgentounicode=1
+\usepackage[<<babel>>]{babel}
+\usepackage{XCharter}
+\usepackage{microtype}
+\usepackage[hmargin=2.2cm,vmargin=1.8cm]{geometry}
+\usepackage{graphicx}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{needspace}
+\usepackage[hidelinks]{hyperref}
+
+\hypersetup{pdftitle={<<nome>> - Curriculum Vitae}, pdfauthor={<<nome>>}}
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{2pt}
+\titleformat{\section}{\normalsize\bfseries}{}{0pt}{\MakeUppercase}[{\titlerule[0.4pt]}]
+\titlespacing*{\section}{0pt}{10pt}{3pt}
+\setlist[itemize]{label=--, leftmargin=1.3em, nosep, topsep=1pt, itemsep=1pt}
+
+% Testo a sinistra, date a destra: vanno a capo senza sovrapporsi
+\newcommand{\riga}[2]{\parbox[t]{\dimexpr\linewidth-4cm}{\raggedright #1\strut}\hfill
+  \parbox[t]{3.9cm}{\raggedleft #2\strut}\par}
+
+\begin{document}
+\raggedright
+\begin{center}
+%> se foto
+\includegraphics[width=2.8cm,height=3.2cm,keepaspectratio]{<<foto>>}\par\vspace{6pt}
+%> fine
+{\LARGE <<nome>>\par}
+%> se ruolo
+\vspace{3pt}{\itshape <<ruolo>>\par}
+%> fine
+\vspace{4pt}{\small
+%> contatti
+  %> se url
+\mbox{\href{<<url>>}{<<valore>>}}%
+  %> altrimenti
+\mbox{<<valore>>}%
+  %> fine
+  %> se non ultima
+\ \textperiodcentered\ %
+  %> fine
+%> fine
+\par}
+\end{center}
+
+%> sezioni
+\needspace{5\baselineskip}
+\section*{<<sezione>>}
+  %> voci profilo interessi referenze
+<<testo>>\par
+  %> fine
+  %> voci competenze lingue altro
+    %> se titolo
+\textit{<<titolo>>}: %
+    %> fine
+<<testo>>\par
+  %> fine
+  %> voci
+\needspace{3\baselineskip}
+\riga{\textbf{<<titolo>>}}{<<date>>}\nopagebreak
+    %> se dove
+\textit{<<dove>>}\par\nopagebreak
+    %> fine
+<<testo>>
+    %> se punti
+\begin{itemize}
+      %> punti
+  \item {<<punto>>}
+      %> fine
+\end{itemize}
+    %> fine
+\par\addvspace{5pt}
+  %> fine
+%> fine
+%> se privacy
+\vspace{8pt}{\footnotesize <<privacy>>\par}
+%> fine
+\end{document}

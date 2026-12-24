@@ -1,0 +1,104 @@
+%> nota Barra laterale per foto, contatti, competenze e lingue. Alcuni software di selezione (ATS) leggono peggio le due colonne.
+\documentclass[10pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\input{glyphtounicode}
+\pdfgentounicode=1
+\usepackage[<<babel>>]{babel}
+\usepackage[default]{sourcesanspro}
+\usepackage{microtype}
+\usepackage[top=1.5cm,bottom=1.4cm,left=1.5cm,right=0.8cm]{geometry}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{enumitem}
+\usepackage{needspace}
+\usepackage{paracol}
+\usepackage[hidelinks]{hyperref}
+
+% Colori e larghezza della barra laterale
+\definecolor{accento}{HTML}{1F5C4D}
+\definecolor{fondo}{HTML}{E8EFEC}
+\definecolor{secondario}{HTML}{4F5B57}
+\newlength{\barra}\setlength{\barra}{6.6cm}
+
+\hypersetup{pdftitle={<<nome>> - Curriculum Vitae}, pdfauthor={<<nome>>}}
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{2pt}
+\setlist[itemize]{label=\textcolor{accento}{\textbullet}, leftmargin=1.1em, nosep, topsep=1pt, itemsep=1.5pt}
+\AddToHook{shipout/background}{\put(\dimexpr\paperwidth-\barra,-\paperheight){\textcolor{fondo}{\rule{\barra}{\paperheight}}}}
+
+\newcommand{\titolo}[1]{\par\addvspace{11pt}\needspace{4\baselineskip}{\large\bfseries\color{accento}#1\par}\nopagebreak\vspace{2pt}}
+\newcommand{\contatto}[2]{{\footnotesize\color{secondario}#1\par}\nopagebreak\vspace{-2pt}#2\par\vspace{2pt}}
+
+\begin{document}
+\setcolumnwidth{\dimexpr\textwidth-\barra-0.1cm\relax/1.6cm}
+\begin{paracol}{2}
+\raggedright
+{\fontsize{27}{30}\selectfont\bfseries\color{accento}<<nome>>\par}
+%> se ruolo
+\vspace{2pt}{\Large <<ruolo>>\par}
+%> fine
+
+%> sezioni altre
+\titolo{<<sezione>>}
+  %> voci profilo referenze
+<<testo>>\par
+  %> fine
+  %> voci
+\needspace{2\baselineskip}
+    %> se titolo
+\textbf{<<titolo>>}\par\nopagebreak
+    %> fine
+    %> se dove
+{\color{secondario}<<dove>>%
+      %> se date
+\ \textbar\ <<date>>%
+      %> fine
+\par}\nopagebreak
+    %> altrimenti
+{\color{secondario}<<date>>\par}\nopagebreak
+    %> fine
+<<testo>>
+    %> se punti
+\begin{itemize}
+      %> punti
+  \item {<<punto>>}
+      %> fine
+\end{itemize}
+    %> fine
+\par\addvspace{6pt}
+  %> fine
+%> fine
+%> se privacy
+\vspace{8pt}{\scriptsize\color{secondario}<<privacy>>\par}
+%> fine
+
+\switchcolumn
+\raggedright
+%> se foto
+\includegraphics[width=3.4cm,height=4.4cm,keepaspectratio]{<<foto>>}\par\vspace{6pt}
+%> fine
+%> se italiano
+\titolo{Contatti}
+%> altrimenti
+\titolo{Contact}
+%> fine
+%> contatti
+  %> se url
+\contatto{<<etichetta>>}{\href{<<url>>}{<<valore>>}}
+  %> altrimenti
+\contatto{<<etichetta>>}{<<valore>>}
+  %> fine
+%> fine
+%> sezioni competenze lingue interessi altro
+\titolo{<<sezione>>}
+  %> voci
+    %> se titolo
+\textbf{<<titolo>>}\par\nopagebreak\vspace{-2pt}
+    %> fine
+<<testo>>\par\vspace{2pt}
+  %> fine
+%> fine
+\end{paracol}
+\end{document}

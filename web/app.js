@@ -72,7 +72,7 @@ function salva() {
   });
   return salvataggio;
 }
-addEventListener('beforeunload', e => { if (salvate !== modifiche) e.preventDefault(); });
+addEventListener('beforeunload', e => { if (salvate !== modifiche || templateInSospeso) e.preventDefault(); });
 
 function avvisa(chiave, testo, azione) {
   document.querySelector(`[data-avviso="${chiave}"]`)?.remove();
@@ -135,7 +135,7 @@ function campoTradotto(etichetta, t, alCambio, { righe, largo, nome } = {}) {
   const italiano = h(tag, { value: t.it, rows: righe });
   const inglese = h(tag, { value: t.en, rows: righe, lang: 'en', 'aria-label': `${etichetta}, inglese` });
   const riassunto = h('summary');
-  const conferma = bottone('Va bene così', () => { Object.assign(t, { rivista: true, da: t.it }); fatto(); });
+  const conferma = bottone('Va bene così', () => { Object.assign(t, { rivista: true, da: t.it }); fatto(); italiano.focus(); });
   const rifai = bottone('Traduci di nuovo', async () => {
     Object.assign(t, { rivista: false, en: '' });
     await traduci([t]);
@@ -147,6 +147,8 @@ function campoTradotto(etichetta, t, alCambio, { righe, largo, nome } = {}) {
     const stato = statoInglese(t);
     if (document.activeElement !== inglese) inglese.value = t.en ?? '';
     pannello.hidden = !t.it?.trim();
+    // Il resto dell'inglese si vede con l'interruttore "Mostra l'inglese".
+    pannello.classList.toggle('da-leggere', !nome && !!stato && stato !== 'rivista' && !(daTradurre(t) && !S.problema_traduttore));
     conferma.hidden = !t.en || stato === 'rivista';
     rifai.hidden = !!S.problema_traduttore;
     if (nome) riassunto.replaceChildren(t.en ? `In inglese: ${t.en}` : 'In inglese è uguale');
@@ -224,15 +226,15 @@ function paginaCandidature() {
   return h('div', { class: 'colonna' },
     h('div', { class: 'testata' }, h('h1', {}, 'Candidature'),
       h('a', { class: 'bottone primario', href: '#nuova' }, 'Nuova candidatura')),
-    elenco.length ? h('div', {}, elenco.map(c => h('div', { class: 'candidatura' },
-      h('a', { href: `#candidature/${c.id}` }, nomeCandidatura(c)),
+    h('p', {}, 'Una per annuncio: parti da un ambito, il CV è già impostato e ritocchi solo quello che serve.'),
+    h('div', { class: 'elenco' }, elenco.map(c => h('div', { class: 'cartella' },
+      h('div', {}, h('a', { href: `#candidature/${c.id}` }, nomeCandidatura(c)),
+        h('span', { class: 'sotto' }, `Ambito ${trova(S.cv.ambiti, c.ambito).nome} · in ${c.lingue.map(l => LINGUE[l].toLowerCase()).join(' e ')}`)),
       bottone('Elimina', () => {
         if (!confirm(`Eliminare la candidatura "${nomeCandidatura(c)}"? I PDF già creati restano nella cartella.`)) return;
         S.cv.candidature = S.cv.candidature.filter(x => x !== c);
         cambiato(); disegna();
-      }, 'lieve pericolo'),
-      h('p', { class: 'aiuto' }, `${trova(S.cv.ambiti, c.ambito).nome}, in ${c.lingue.map(l => LINGUE[l].toLowerCase()).join(' e ')}`))))
-      : h('p', {}, 'Hai trovato un annuncio? Crea una candidatura: scegli l’ambito e il CV è già impostato, poi ritocchi solo quello che serve.'));
+      }, 'lieve pericolo', { 'aria-label': `Elimina ${nomeCandidatura(c)}` })))));
 }
 
 function identificatore(testo) {
@@ -296,7 +298,6 @@ function paginaNuova() {
       const scelte = scelteDi(candidatura, true);
       for (const l of c.lingue) if (l in foto) scelte.scriviIn('foto', l, foto[l]);
       cambiato();
-      generaSubito = true;
       location.hash = `candidature/${candidatura.id}`;
     },
   },
@@ -326,10 +327,12 @@ function scelteDi(documento, candidatura) {
   const base = () => trova(S.cv.ambiti, documento.ambito);
   const mie = documento.modifiche ||= {};
   const aParti = ['voci', 'foto', 'anagrafica', 'privacy'];
+  // Chi non ha scelto un template usa quello predefinito.
+  const dellAmbito = chiave => base()[chiave] ?? (chiave === 'template' ? S.template_predefinito : undefined);
   return {
     leggi: chiave => aParti.includes(chiave) ? { ...base()[chiave], ...mie[chiave] } : mie[chiave] ?? base()[chiave],
     scrivi(chiave, valore) {
-      if (uguali(valore, base()[chiave])) delete mie[chiave]; else mie[chiave] = valore;
+      if (uguali(valore, dellAmbito(chiave))) delete mie[chiave]; else mie[chiave] = valore;
     },
     scriviIn(chiave, parte, valore) {
       const nuove = { ...mie[chiave], [parte]: valore };
@@ -345,201 +348,484 @@ function scelteDi(documento, candidatura) {
   };
 }
 
-function editorScelte(scelte) {
-  const contenitore = h('div', { class: 'colonna', style: 'padding:0' });
-  const ripristina = (chiave, parte) => scelte.diverso(chiave, parte) &&
-    bottone('Ripristina dall’ambito', () => scelte.ripristina(chiave, parte), 'lieve');
-  const segna = (el, chiave, parte) => { if (scelte.diverso(chiave, parte)) el.classList.add('diverso'); return el; };
-  const testo = (etichetta, chiave, righe) => {
-    const blocco = h('div', {}, campoTradotto(etichetta, copia(scelte.leggi(chiave) || {}), t => scelte.scrivi(chiave, copia(t)), { righe }), ripristina(chiave));
-    return segna(blocco, chiave);
-  };
+// ---------------------------------------------------------------- Pezzi comuni alle pagine
+/** Dove ci si trova. `strada` e' un elenco di [nome, indirizzo]; l'ultimo e' la pagina attuale. */
+function percorso(strada, dettaglio) {
+  return h('nav', { class: 'percorso', 'aria-label': 'Dove ti trovi' }, strada.map(([nome, indirizzo], i) => [
+    i ? h('span', { 'aria-hidden': 'true' }, '›') : '',
+    indirizzo ? h('a', { href: indirizzo }, nome) : h('strong', { 'aria-current': 'page' }, nome)]),
+  dettaglio && h('span', { class: 'dettaglio' }, dettaglio));
+}
 
-  function ridisegna() {
-    const attive = scelte.leggi('sezioni') || [];
-    const tutte = Object.keys(S.schema.sezioni);
-    const cambiaSezioni = nuove => { scelte.scrivi('sezioni', nuove); cambiato(); ridisegna(); };
+/** Ridisegna una parte della pagina senza far perdere il punto a chi usa la tastiera. */
+function tenendoIlFuoco(contenitore, disegno) {
+  const chiave = contenitore.contains(document.activeElement) && document.activeElement.dataset.k;
+  disegno();
+  if (chiave) contenitore.querySelector(`[data-k="${CSS.escape(chiave)}"]:not(:disabled)`)?.focus();
+}
+const conChiave = (el, chiave) => { (el.matches('label') ? el.querySelector('input') : el).dataset.k = chiave; return el; };
 
-    const sezione = chiave => {
-      const { titolo } = S.schema.sezioni[chiave];
-      const voci = S.cv.archivio[chiave] || [];
-      const scelti = scelte.leggi('voci')?.[chiave] || [];
-      const nascosti = scelte.leggi('punti_nascosti') || [];
-      const dentro = h('div', { class: 'dentro' });
-      if (chiave === 'profilo') dentro.append(testo('Testo del profilo', 'profilo', 4));
-      else if (!voci.length) dentro.append(h('p', { class: 'aiuto' }, 'Ancora vuota, quindi non compare nel CV. ', h('a', { href: `#dati/${chiave}` }, 'Aggiungi una voce')));
-      for (const voce of voci) {
-        const presente = scelti.includes(voce.id);
-        dentro.append(casella(etichettaVoce(voce), presente, si => {
+const schedaScelta = {};   // scheda aperta per ogni ambito o candidatura
+const sezioneAperta = {};  // e sezione aperta, una per volta
+
+/** Un ambito o una candidatura: percorso, schede e, accanto, l'anteprima. */
+function paginaDocumento({ documento, intestazione, schede, foglio }) {
+  const corpo = h('div', { class: 'corpo-scheda' });
+  const linguette = h('div', { class: 'linguette', role: 'tablist' });
+  function mostra(chiave) {
+    schedaScelta[documento.id] = chiave;
+    linguette.replaceChildren(...Object.entries(schede).map(([k, [nome]]) => bottone(nome, () => tenendoIlFuoco(linguette, () => mostra(k)), '',
+      { role: 'tab', 'aria-selected': String(k === chiave), 'data-k': k })));
+    corpo.replaceChildren(...[schede[chiave][1]()].flat());
+  }
+  mostra(schedaScelta[documento.id] in schede ? schedaScelta[documento.id] : Object.keys(schede)[0]);
+  return h('div', { class: 'con-anteprima' },
+    h('div', {}, h('div', { class: 'cima' }, intestazione, linguette), h('div', { class: 'colonna' }, corpo)), foglio);
+}
+
+/** Segno che una scelta vale solo per questa candidatura, con il comando per tornare all'ambito. */
+const segnoDiverso = (scelte, chiave, parte) => scelte.diverso(chiave, parte) && h('span', { class: 'cambiata' }, 'Solo qui',
+  bottone('Ripristina', () => scelte.ripristina(chiave, parte), 'lieve', { 'aria-label': 'Ripristina dall’ambito' }));
+
+// ---------------------------------------------------------------- Scheda: contenuti
+function schedaContenuti(documento, scelte) {
+  const contenitore = h('div', { class: 'contenuti' });
+  const puntiAperti = new Set();
+  const testo = (etichetta, chiave, righe) => campoTradotto(etichetta, copia(scelte.leggi(chiave) || {}), t => scelte.scrivi(chiave, copia(t)), { righe });
+
+  function quante(chiave) {
+    if (chiave === 'profilo') return scelte.leggi('profilo')?.it?.trim() ? 'un testo' : 'vuoto: non compare';
+    const voci = S.cv.archivio[chiave] || [];
+    if (!voci.length) return 'nessuna voce: non compare';
+    const scelti = voci.filter(v => scelte.leggi('voci')?.[chiave]?.includes(v.id)).length;
+    return scelti ? `${scelti} ${scelti === 1 ? 'voce' : 'voci'} su ${voci.length}` : 'nessuna voce scelta: non compare';
+  }
+
+  function schedaVoce(chiave, voce, voci) {
+    const scelti = scelte.leggi('voci')?.[chiave] || [];
+    const nascosti = scelte.leggi('punti_nascosti') || [];
+    const presente = scelti.includes(voce.id);
+    const [titolo, sotto] = nomeVoce(voce);
+    const punti = voce.punti || [];
+    const visibili = punti.filter(p => !nascosti.includes(p.id)).length;
+    return h('div', { class: 'scheda-voce' + (presente ? ' presente' : '') },
+      h('label', {}, h('input', {
+        type: 'checkbox', checked: presente, 'data-k': `voce-${voce.id}`, onchange: e => {
           const ids = new Set(scelti);
-          if (si) ids.add(voce.id); else ids.delete(voce.id);
+          if (e.target.checked) ids.add(voce.id); else ids.delete(voce.id);
           scelte.scriviIn('voci', chiave, voci.map(v => v.id).filter(id => ids.has(id)));
           cambiato(); ridisegna();
-        }));
-        if (presente && voce.punti?.length) dentro.append(h('div', { class: 'dentro' }, voce.punti.map(p =>
-          casella(p.testo?.it || 'Punto vuoto', !nascosti.includes(p.id), si => {
-            const ora = scelte.leggi('punti_nascosti') || [];
-            scelte.scrivi('punti_nascosti', si ? ora.filter(x => x !== p.id) : [...ora, p.id]);
-            cambiato(); ridisegna();
-          }))));
-      }
-      return segna(h('div', { class: 'sezione' },
-        h('div', { class: 'riga' },
-          casella(titolo, true, () => cambiaSezioni(attive.filter(x => x !== chiave))),
-          h('span', {}, ripristina('voci', chiave), frecce(titolo, attive, chiave, passo => {
-            const nuove = [...attive]; sposta(nuove, chiave, passo); cambiaSezioni(nuove);
-          }))), dentro), 'voci', chiave);
-    };
-    const spenta = chiave => h('div', { class: 'sezione' }, h('div', { class: 'riga' },
-      casella(S.schema.sezioni[chiave].titolo, false, () => {
-        if (chiave !== 'profilo' && !scelte.leggi('voci')?.[chiave]?.length)
-          scelte.scriviIn('voci', chiave, (S.cv.archivio[chiave] || []).map(v => v.id));
-        cambiaSezioni([...attive, chiave]);
-      })));
+        },
+      }), h('span', {}, h('strong', {}, titolo), sotto && h('span', { class: 'sotto' }, sotto))),
+      presente && punti.length ? h('details', {
+        open: puntiAperti.has(voce.id), ontoggle: e => { if (e.target.open) puntiAperti.add(voce.id); else puntiAperti.delete(voce.id); },
+      }, h('summary', { 'data-k': `punti-${voce.id}` }, `Punti: ${visibili} su ${punti.length}`), h('div', { class: 'punti' }, punti.map(p =>
+        conChiave(casella(p.testo?.it || 'Punto vuoto', !nascosti.includes(p.id), si => {
+          const ora = scelte.leggi('punti_nascosti') || [];
+          scelte.scrivi('punti_nascosti', si ? ora.filter(x => x !== p.id) : [...ora, p.id]);
+          cambiato(); ridisegna();
+        }), `punto-${p.id}`)))) : '');
+  }
 
-    const opzione = (titolo, chiave) => h('div', { class: 'scelte' }, h('span', { style: 'min-width:16rem' }, titolo),
-      Object.entries(LINGUE).map(([l, nome]) => casella(nome, scelte.leggi(chiave)?.[l], si => {
-        scelte.scriviIn(chiave, l, si); cambiato();
-      })));
+  function dentro(chiave) {
+    if (chiave === 'ruolo') return testo('Ruolo', 'ruolo');
+    if (chiave === 'profilo') return testo('Testo del profilo', 'profilo', 4);
+    const voci = S.cv.archivio[chiave] || [];
+    return [voci.map(v => schedaVoce(chiave, v, voci)),
+      h('p', { class: 'aiuto' }, h('a', { href: `#dati/${chiave}` }, voci.length ? 'Modifica i testi in I miei dati' : 'Aggiungi una voce in I miei dati'))];
+  }
+
+  /** Una riga: chiusa dice solo cosa contiene, aperta mostra le voci. */
+  function riga(chiave, titolo, nota, numero, comandi) {
+    const aperta = sezioneAperta[documento.id] === chiave;
+    return h('section', { class: 'sezione' + (aperta ? ' aperta' : '') },
+      h('div', { class: 'riga' },
+        h('button', {
+          type: 'button', class: 'apri', 'aria-expanded': String(aperta), 'data-k': `apri-${chiave}`,
+          onclick: () => { sezioneAperta[documento.id] = aperta ? null : chiave; ridisegna(); },
+        }, h('span', { class: 'numero' }, numero), h('span', { class: 'nome' }, titolo), h('span', { class: 'quante' }, nota)),
+        comandi),
+      aperta && h('div', { class: 'dentro' }, dentro(chiave)));
+  }
+
+  function ridisegna() { tenendoIlFuoco(contenitore, disegno); }
+  function disegno() {
+    const attive = scelte.leggi('sezioni') || [];
+    const spente = Object.keys(S.schema.sezioni).filter(k => !attive.includes(k));
+    const cambiaSezioni = nuove => { scelte.scrivi('sezioni', nuove); cambiato(); ridisegna(); };
+    const titolo = k => S.schema.sezioni[k].titolo;
 
     contenitore.replaceChildren(
-      testo('Ruolo, sotto al nome', 'ruolo'),
-      segna(h('div', {}, h('div', { class: 'testata' }, h('h2', {}, 'Cosa mostrare'), ripristina('sezioni')),
-        h('p', { class: 'aiuto', style: 'margin:.25rem 0 .75rem' }, 'Togli la spunta a quello che non serve; le frecce cambiano l’ordine delle sezioni.'),
-        attive.map(sezione), tutte.filter(k => !attive.includes(k)).map(spenta)), 'sezioni'),
-      h('div', { class: 'elenco' }, h('h2', {}, 'Altri dettagli'),
-        opzione('Data di nascita e nazionalità', 'anagrafica'), opzione('Autorizzazione privacy', 'privacy')),
-      scelte.leggi('punti_nascosti')?.length && scelte.diverso('punti_nascosti')
-        ? h('p', {}, 'Hai cambiato i punti da mostrare. ', ripristina('punti_nascosti')) : '');
+      h('div', { class: 'gruppo' }, riga('ruolo', 'Ruolo, sotto al nome', scelte.leggi('ruolo')?.it || 'vuoto: non compare', '', segnoDiverso(scelte, 'ruolo'))),
+      h('div', { class: 'gruppo' },
+        h('div', { class: 'testata' }, h('h2', {}, 'Nel CV'), segnoDiverso(scelte, 'sezioni')),
+        h('p', { class: 'aiuto' }, 'In ordine di stampa. Apri una sezione per scegliere cosa mostrare.'),
+        attive.map((k, i) => riga(k, titolo(k), quante(k), i + 1, [
+          segnoDiverso(scelte, k === 'profilo' ? 'profilo' : 'voci', k === 'profilo' ? undefined : k),
+          frecce(titolo(k), attive, k, passo => { const nuove = [...attive]; sposta(nuove, k, passo); cambiaSezioni(nuove); })
+            .map((b, n) => conChiave(b, `sposta${n}-${k}`)),
+          bottone('Togli', () => cambiaSezioni(attive.filter(x => x !== k)), 'lieve', { 'aria-label': `Togli dal CV: ${titolo(k)}` })]))),
+      scelte.diverso('punti_nascosti') ? h('p', {}, 'Hai cambiato i punti da mostrare. ', segnoDiverso(scelte, 'punti_nascosti')) : '',
+      spente.length ? h('div', { class: 'gruppo spente' }, h('h2', {}, 'Non nel CV'), spente.map(k => h('div', { class: 'riga' },
+        h('span', { class: 'nome' }, titolo(k)),
+        h('span', { class: 'quante' }, k === 'profilo' ? '' : S.cv.archivio[k]?.length ? `${S.cv.archivio[k].length} in I miei dati` : 'ancora vuota'),
+        bottone('Aggiungi', () => {
+          if (k !== 'profilo' && !scelte.leggi('voci')?.[k]?.length) scelte.scriviIn('voci', k, (S.cv.archivio[k] || []).map(v => v.id));
+          sezioneAperta[documento.id] = k;
+          cambiaSezioni([...attive, k]);
+        }, 'lieve', { 'aria-label': `Aggiungi al CV: ${titolo(k)}` })))) : '');
   }
-  ridisegna();
+  disegno();
+  return contenitore;
+}
+
+// ---------------------------------------------------------------- Scheda: aspetto
+const templateDi = scelte => scelte.leggi('template') || S.template_predefinito;
+const nomeTemplate = id => trova(S.template, id)?.nome || `${id} (non c’è più)`;
+
+function schedaAspetto(scelte, lingue, foglio) {
+  const contenitore = h('div', { class: 'contenuti' });
+  const opzione = (titolo, chiave, nota) => h('div', { class: 'opzione' },
+    h('span', {}, h('strong', {}, titolo), nota && h('span', { class: 'sotto' }, nota)),
+    h('div', { class: 'scelte' }, lingue().map(l => conChiave(casella(LINGUE[l], scelte.leggi(chiave)?.[l], si => {
+      scelte.scriviIn(chiave, l, si); cambiato(); foglio.comandi(); tenendoIlFuoco(contenitore, disegno);
+    }), `${chiave}-${l}`))));
+  function disegno() {
+    const attuale = templateDi(scelte);
+    contenitore.replaceChildren(
+      h('div', { class: 'gruppo' },
+        h('div', { class: 'testata' }, h('h2', {}, 'Template'), segnoDiverso(scelte, 'template')),
+        h('p', { class: 'aiuto' }, 'Cambia solo la grafica: i contenuti restano gli stessi. ', h('a', { href: '#template' }, 'Aggiungi il tuo')),
+        h('div', { class: 'template-scelte' }, S.template.map(t => h('label', { class: 'ambito' },
+          h('input', {
+            type: 'radio', name: 'template', checked: t.id === attuale, 'data-k': `template-${t.id}`,
+            onchange: () => { scelte.scrivi('template', t.id); cambiato(); tenendoIlFuoco(contenitore, disegno); },
+          }), h('span', {}, h('strong', {}, t.nome), t.nota && h('span', { class: 'sotto' }, t.nota)))),
+        trova(S.template, attuale) ? '' : h('p', { class: 'errore' }, `Il template “${attuale}” non c’è più: scegline un altro.`))),
+      h('div', { class: 'gruppo' }, h('h2', {}, 'Cosa aggiungere'),
+        opzione('Foto', 'foto', !S.foto && 'Non l’hai ancora caricata: si fa in I miei dati.'),
+        opzione('Data di nascita e nazionalità', 'anagrafica', 'Solo se richieste'),
+        opzione('Autorizzazione privacy', 'privacy', 'Richiesta spesso in Italia')));
+  }
+  disegno();
   return contenitore;
 }
 
 // ---------------------------------------------------------------- Anteprima
-let generaSubito = false;
 let staccaAnteprima = () => {};
 
-function anteprima(documento, scelte, lingue) {
-  let lingua = lingue[0], giro = 0, generata = null;
-  const foglio = h('div', { class: 'foglio' }, 'Premi "Genera PDF" per vedere il CV.');
-  const nota = h('p', { class: 'aiuto', role: 'status' });
-  const rileggere = h('div');
+/** Il foglio accanto al modulo: si aggiorna da solo. `richiesta(lingua)` dice quale CV generare. */
+function anteprima({ lingue, richiesta, scelte }) {
+  let lingua = lingue[0], generata = null, inCorso = false, ancora = false, attesa, viva = true;
+  const foglio = h('div', { class: 'foglio' }, 'Preparo il CV…');
+  const stato = h('span', { class: 'aiuto', role: 'status' });
+  const scarica = h('a', { class: 'bottone primario', download: '', hidden: true }, 'Scarica PDF');
+  const messaggi = h('div', { class: 'messaggi' });
   const scelteLingua = h('div', { class: 'scelte', role: 'radiogroup', 'aria-label': 'Lingua dell’anteprima' });
   const comandoFoto = h('div', { class: 'azioni' });
   const pannello = h('section', { class: 'anteprima', 'aria-label': 'Anteprima del PDF' },
-    h('div', { class: 'comandi' }, bottone('Genera PDF', () => genera(), 'primario'), scelteLingua, comandoFoto), nota, rileggere, foglio);
+    h('div', { class: 'comandi' }, scelteLingua, comandoFoto, stato, scarica), messaggi, foglio);
 
   function comandi() {
     if (!lingue.includes(lingua)) lingua = lingue[0];
-    scelteLingua.replaceChildren(...lingue.map(l =>
-      casella(LINGUE[l], l === lingua, () => { lingua = l; comandi(); genera(); }, { gruppo: 'lingua-anteprima' })));
-    comandoFoto.replaceChildren(casella('Foto', scelte.leggi('foto')?.[lingua], si => {
-      scelte.scriviIn('foto', lingua, si); cambiato(); comandi(); genera();
-    }), S.foto || !scelte.leggi('foto')?.[lingua] ? '' : scegliFoto('Carica la foto', () => { comandi(); genera(); }));
+    tenendoIlFuoco(scelteLingua, () => scelteLingua.replaceChildren(...lingue.length > 1 ? lingue.map(l =>
+      conChiave(casella(LINGUE[l], l === lingua, () => { lingua = l; comandi(); genera(); }, { gruppo: 'lingua-anteprima' }), l)) : [LINGUE[lingua]]));
+    if (scelte) tenendoIlFuoco(comandoFoto, () => comandoFoto.replaceChildren(conChiave(casella('Foto', scelte.leggi('foto')?.[lingua], si => {
+      scelte.scriviIn('foto', lingua, si); cambiato(); comandi();
+    }), 'foto'), S.foto || !scelte.leggi('foto')?.[lingua] ? '' : scegliFoto('Carica la foto', () => { comandi(); genera(); })));
   }
-  const mostra = el => pannello.lastElementChild.replaceWith(el);
+
+  /** Il foglio nuovo prende il posto del vecchio solo quando e' pronto, senza lampeggiare. */
+  function mostra(url) {
+    const nuovo = h('iframe', { title: 'Anteprima del CV', src: `${url}?${Date.now()}#view=FitH&navpanes=0&toolbar=0` });
+    const vecchi = [...pannello.querySelectorAll('iframe, .foglio')];
+    nuovo.addEventListener('load', () => setTimeout(() => vecchi.forEach(v => v.remove()), 150));
+    if (vecchi[0]?.matches('iframe')) nuovo.classList.add('arriva');
+    pannello.append(nuovo);
+    setTimeout(() => nuovo.classList.remove('arriva'), 400);
+  }
 
   async function genera() {
-    const mio = ++giro;
+    clearTimeout(attesa);
+    if (inCorso) { ancora = true; return; }
+    inCorso = true;
     pannello.classList.add('attesa');
-    nota.textContent = 'Creo il PDF…';
+    stato.textContent = 'Aggiorno…';
     try {
       await Promise.all(traduzioni);
       if (lingua === 'en') await traduci(tuttiITesti());
       await salva();
       const versione = modifiche;
-      const esito = await chiama('/api/pdf', { id: documento.id, lingua });
-      if (mio !== giro) return;
+      const esito = await chiama('/api/pdf', richiesta(lingua));
+      if (!viva) return;
       generata = versione;
-      mostra(h('iframe', { title: 'Anteprima del CV', src: `${esito.url}?${Date.now()}#view=FitH&navpanes=0` }));
-      nota.replaceChildren(
-        esito.pagine > 2 ? h('strong', {}, `${esito.pagine} pagine: sono troppe, togli qualche voce. `) : esito.pagine === 1 ? '1 pagina. ' : `${esito.pagine} pagine. `,
-        h('a', { href: esito.url, download: '' }, 'Scarica'), ` oppure aprilo da ${esito.file}`);
+      if (!ancora) mostra(esito.url);
+      stato.textContent = esito.pagine === 1 ? '1 pagina' : `${esito.pagine} pagine`;
+      Object.assign(scarica, { href: esito.url, hidden: !scelte, title: esito.file });
       const lista = esito.da_rivedere;
-      rileggere.replaceChildren(lista.length ? h('details', { class: 'rileggere' },
-        h('summary', {}, lista.length === 1 ? 'Una traduzione da rileggere' : `${lista.length} traduzioni da rileggere`),
-        h('ul', {}, lista.map(r => h('li', {}, r.sezione === 'scelte' ? `${r.dove}: ` : h('a', { href: `#dati/${r.sezione === 'dati' ? '' : `${r.sezione}/${r.id}`}` }, r.dove),
-          r.sezione === 'scelte' ? '' : ': ', h('span', { lang: 'en' }, r.en))))) : '');
+      messaggi.replaceChildren(
+        scelte && esito.pagine > 2 ? h('p', { class: 'nota' }, `${esito.pagine} pagine sono troppe: togli qualche voce.`) : '',
+        esito.non_stampati.length ? h('p', { class: 'nota' }, h('strong', {}, 'Questo template non stampa: '), esito.non_stampati.join('; '), '.') : '',
+        lista.length ? h('details', { class: 'nota' },
+          h('summary', {}, lista.length === 1 ? 'Una traduzione da rileggere' : `${lista.length} traduzioni da rileggere`),
+          h('ul', {}, lista.map(r => h('li', {}, r.sezione === 'scelte' ? `${r.dove}: ` : h('a', { href: `#dati/${r.sezione === 'dati' ? '' : `${r.sezione}/${r.id}`}` }, r.dove),
+            r.sezione === 'scelte' ? '' : ': ', h('span', { lang: 'en' }, r.en))))) : '');
     } catch (errore) {
-      if (mio !== giro) return;
-      nota.textContent = '';
-      rileggere.replaceChildren();
-      mostra(h('div', { class: 'foglio grave', role: 'alert' }, errore.message));
+      if (!viva) return;
+      generata = modifiche;
+      stato.textContent = '';
+      scarica.hidden = true;
+      messaggi.replaceChildren(h('p', { class: 'nota grave', role: 'alert' }, errore.message));
     } finally {
-      if (mio === giro) pannello.classList.remove('attesa');
+      inCorso = false;
+      pannello.classList.remove('attesa');
+      if (ancora && viva) { ancora = false; genera(); }
     }
   }
-  const vecchia = () => { if (generata !== null && generata !== modifiche) nota.textContent = 'Hai fatto modifiche: premi "Genera PDF" per aggiornare.'; };
-  document.addEventListener('cambiato', vecchia);
-  staccaAnteprima = () => document.removeEventListener('cambiato', vecchia);
+  const prenota = () => { clearTimeout(attesa); attesa = setTimeout(() => { if (generata !== modifiche) genera(); }, 1200); };
+  document.addEventListener('cambiato', prenota);
+  staccaAnteprima = () => { viva = false; clearTimeout(attesa); document.removeEventListener('cambiato', prenota); };
   comandi();
-  if (generaSubito) { generaSubito = false; genera(); }
-  return Object.assign(pannello, { aggiornaLingue(nuove) { lingue = nuove; comandi(); } });
+  genera();
+  return Object.assign(pannello, { comandi, genera, aggiornaLingue(nuove) { lingue = nuove; comandi(); genera(); } });
 }
 
 function paginaCandidatura(id) {
   const c = trova(S.cv.candidature, id);
   if (!c) return paginaCandidature();
   const scelte = scelteDi(c, true);
-  const foglio = anteprima(c, scelte, c.lingue);
-  const titolo = h('h1', {}, nomeCandidatura(c));
-  const aggiorna = chiave => v => { c[chiave] = v; titolo.textContent = nomeCandidatura(c); };
-  return h('div', { class: 'con-anteprima' }, h('div', { class: 'colonna' },
-    titolo,
-    h('div', { class: 'campi' },
-      campoSemplice('Azienda', c.azienda, aggiorna('azienda')), campoSemplice('Posizione', c.posizione, aggiorna('posizione')),
-      h('label', { class: 'campo' }, 'Ambito', h('select', {
-        value: c.ambito, onchange: e => { c.ambito = e.target.value; cambiato(); generaSubito = true; disegna(); },
-      }, S.cv.ambiti.map(a => h('option', { value: a.id, selected: a.id === c.ambito }, a.nome)))),
-      h('div', { class: 'campo' }, h('span', { class: 'etichetta' }, 'Lingua del CV'), h('div', { class: 'scelte' }, Object.entries(LINGUE).map(([l, nome]) =>
-        casella(nome, c.lingue.includes(l), si => {
-          const nuove = Object.keys(LINGUE).filter(x => (x === l ? si : c.lingue.includes(x)));
-          if (!nuove.length) return disegna();
-          c.lingue = nuove; cambiato(); foglio.aggiornaLingue(nuove);
-        })))),
-      campoSemplice('Link o note (restano solo qui)', c.note, aggiorna('note'), { righe: 1, largo: true })),
-    h('p', { class: 'aiuto' }, 'Le modifiche qui sotto valgono solo per questa candidatura.'),
-    editorScelte(scelte)), foglio);
+  const foglio = anteprima({ lingue: c.lingue, scelte, richiesta: lingua => ({ id: c.id, lingua }) });
+  const intestazione = h('div');
+  const intitola = () => intestazione.replaceChildren(percorso([['Candidature', '#candidature'], [nomeCandidatura(c)]], `Ambito: ${trova(S.cv.ambiti, c.ambito).nome}`));
+  const aggiorna = chiave => v => { c[chiave] = v; intitola(); };
+  intitola();
+  const annuncio = () => h('div', { class: 'campi' },
+    campoSemplice('Azienda', c.azienda, aggiorna('azienda')), campoSemplice('Posizione', c.posizione, aggiorna('posizione')),
+    h('label', { class: 'campo' }, 'Ambito', h('select', {
+      onchange: e => { c.ambito = e.target.value; cambiato(); disegna(); },
+    }, S.cv.ambiti.map(a => h('option', { value: a.id, selected: a.id === c.ambito }, a.nome)))),
+    h('div', { class: 'campo' }, h('span', { class: 'etichetta' }, 'Lingua del CV'), h('div', { class: 'scelte' }, Object.entries(LINGUE).map(([l, nome]) =>
+      casella(nome, c.lingue.includes(l), si => {
+        const nuove = Object.keys(LINGUE).filter(x => (x === l ? si : c.lingue.includes(x)));
+        if (!nuove.length) return disegna();
+        c.lingue = nuove; cambiato(); foglio.aggiornaLingue(nuove);
+      })))),
+    campoSemplice('Link o note (restano solo qui)', c.note, aggiorna('note'), { righe: 2, largo: true }));
+  return paginaDocumento({
+    documento: c, intestazione, foglio, schede: {
+      contenuti: ['Contenuti', () => [h('p', { class: 'aiuto' }, 'Quello che cambi qui vale solo per questa candidatura.'), schedaContenuti(c, scelte)]],
+      aspetto: ['Aspetto', () => schedaAspetto(scelte, () => c.lingue, foglio)],
+      annuncio: ['Annuncio', annuncio],
+    },
+  });
 }
 
 // ---------------------------------------------------------------- Pagina: ambiti
 function paginaAmbiti(id) {
-  const ambito = trova(S.cv.ambiti, id) || S.cv.ambiti[0];
+  const ambito = trova(S.cv.ambiti, id);
+  if (!ambito) return elencoAmbiti();
   const scelte = scelteDi(ambito, false);
   const usato = S.cv.candidature.filter(c => c.ambito === ambito.id).length;
-  const titolo = h('h1', {}, ambito.nome);
-  return h('div', { class: 'con-anteprima' }, h('div', { class: 'colonna' },
-    h('div', { class: 'scelte' }, S.cv.ambiti.map(a => h('a', { class: 'bottone' + (a === ambito ? ' primario' : ''), href: `#ambiti/${a.id}`, 'aria-current': a === ambito && 'page' }, a.nome)),
-      bottone('+ Nuovo ambito', () => {
-        const nome = prompt(`Nome del nuovo ambito (parte dalle scelte di "${ambito.nome}"):`)?.trim();
-        if (!nome) return;
-        const nuovo = creaAmbito(nome, ambito);
-        cambiato();
-        location.hash = `ambiti/${nuovo.id}`;
-      }, 'lieve')),
-    h('div', { class: 'testata' }, titolo, bottone('Elimina ambito', () => {
+  const foglio = anteprima({ lingue: Object.keys(LINGUE), scelte, richiesta: lingua => ({ id: ambito.id, lingua }) });
+  const intestazione = h('div');
+  const intitola = () => intestazione.replaceChildren(percorso([['Ambiti', '#ambiti'], [ambito.nome]],
+    usato ? `Vale anche per ${usato === 1 ? 'una candidatura' : `${usato} candidature`}` : ''));
+  intitola();
+  const nome = () => h('div', { class: 'contenuti' },
+    campoSemplice('Nome dell’ambito', ambito.nome, v => { ambito.nome = v; intitola(); }),
+    h('div', {}, bottone('Elimina ambito', () => {
       if (!confirm(`Eliminare l’ambito "${ambito.nome}"? Le tue esperienze restano in "I miei dati".`)) return;
       S.cv.ambiti = S.cv.ambiti.filter(a => a !== ambito);
-      cambiato(); location.hash = 'ambiti'; disegna();
-    }, 'lieve pericolo', { disabled: usato > 0 || S.cv.ambiti.length === 1, title: usato ? 'Lo usano alcune candidature' : '' })),
-    campoSemplice('Nome dell’ambito', ambito.nome, v => { ambito.nome = v; titolo.textContent = v; }),
-    usato ? h('p', { class: 'aiuto' }, `Le modifiche valgono anche per ${usato === 1 ? 'la candidatura' : `le ${usato} candidature`} di questo ambito.`) : '',
-    editorScelte(scelte)), anteprima(ambito, scelte, Object.keys(LINGUE)));
+      cambiato(); location.hash = 'ambiti';
+    }, 'pericolo', { disabled: usato > 0 || S.cv.ambiti.length === 1 }),
+    usato ? h('p', { class: 'aiuto' }, 'Non si può eliminare finché lo usano delle candidature.') : ''));
+  return paginaDocumento({
+    documento: ambito, intestazione, foglio, schede: {
+      contenuti: ['Contenuti', () => schedaContenuti(ambito, scelte)],
+      aspetto: ['Aspetto', () => schedaAspetto(scelte, () => Object.keys(LINGUE), foglio)],
+      nome: ['Nome', nome],
+    },
+  });
+}
+
+function elencoAmbiti() {
+  return h('div', { class: 'colonna' },
+    h('div', { class: 'testata' }, h('h1', {}, 'Ambiti'), bottone('Nuovo ambito', () => {
+      const modello = S.cv.ambiti[0];
+      const nome = prompt(`Nome del nuovo ambito (parte dalle scelte di "${modello.nome}"):`)?.trim();
+      if (!nome) return;
+      const nuovo = creaAmbito(nome, modello);
+      cambiato();
+      location.hash = `ambiti/${nuovo.id}`;
+    }, 'primario')),
+    h('p', {}, 'Un ambito è un CV già impostato per un tipo di lavoro: quali esperienze mostrare, in che ordine e con quale grafica. Ogni candidatura parte da qui.'),
+    h('div', { class: 'elenco' }, S.cv.ambiti.map(a => {
+      const usato = S.cv.candidature.filter(c => c.ambito === a.id).length;
+      return h('a', { class: 'cartella', href: `#ambiti/${a.id}` }, h('strong', {}, a.nome),
+        h('span', { class: 'sotto' }, [a.ruolo?.it, `template ${nomeTemplate(a.template || S.template_predefinito)}`,
+          usato && `${usato} ${usato === 1 ? 'candidatura' : 'candidature'}`].filter(Boolean).join(' · ')));
+    })));
+}
+
+// ---------------------------------------------------------------- Pagina: template
+let templateInSospeso = false;
+
+function paginaTemplate(id) {
+  if (trova(S.template, id)) return editorTemplate(trova(S.template, id));
+  const usi = t => [...S.cv.ambiti.map(a => [a.nome, a.template || S.template_predefinito]),
+    ...S.cv.candidature.map(c => [nomeCandidatura(c), c.modifiche?.template])].filter(([, x]) => x === t.id).map(([nome]) => nome);
+  const file = h('input', { type: 'file', accept: '.tex,.zip', hidden: true });
+  file.addEventListener('change', async () => {
+    const scelto = file.files[0];
+    file.value = '';
+    try {
+      const risposta = await fetch('/api/template/carica', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-Nome': encodeURIComponent(scelto.name) }, body: scelto });
+      const esito = await risposta.json();
+      if (!risposta.ok) throw new Error(esito.errore);
+      apriTemplate(esito);
+    } catch (errore) { avvisa('template', errore.message); }
+  });
+  return h('div', { class: 'colonna' },
+    h('div', { class: 'testata' }, h('h1', {}, 'Template'), h('span', {}, bottone('Carica un template', () => file.click(), 'primario', { disabled: S.esempio }), file)),
+    h('p', {}, 'Il template decide solo la grafica del CV. Puoi portare il tuo, scritto in LaTeX: un file .tex oppure lo .zip che si scarica da Overleaf con Menu > Source.'),
+    S.esempio && h('p', { class: 'aiuto' }, 'Per caricare un template crea prima il tuo CV, con il pulsante in alto.'),
+    h('div', { class: 'elenco' }, S.template.map(t => {
+      const usato = usi(t);
+      return h('div', { class: 'cartella' }, h('div', {}, h('a', { href: `#template/${t.id}` }, t.nome), t.mio && h('span', { class: 'cambiata' }, 'Tuo'),
+        t.nota && h('span', { class: 'sotto' }, t.nota), usato.length ? h('span', { class: 'sotto' }, `Usato da: ${usato.join(', ')}`) : ''),
+      h('div', { class: 'azioni' }, bottone('Duplica', () => duplica(t), 'lieve', { disabled: S.esempio, 'aria-label': `Duplica ${t.nome}` }),
+        t.mio && bottone('Elimina', async () => {
+          if (!confirm(`Eliminare il template "${t.nome}" e tutti i suoi file?`)) return;
+          try { await salva(); S.template = (await chiama('/api/template/elimina', { id: t.id })).template; avvisa('template'); disegna(); } catch (errore) { avvisa('template', errore.message); }
+        }, 'lieve pericolo', { disabled: usato.length > 0, title: usato.length ? 'È in uso' : null, 'aria-label': `Elimina ${t.nome}` })));
+    })));
+}
+
+function apriTemplate({ id, template }) {
+  S.template = template;
+  avvisa('template');
+  location.hash = `template/${id}`;
+}
+async function duplica(t) {
+  const nome = prompt('Nome del nuovo template:', `${t.nome} mio`)?.trim();
+  if (!nome) return;
+  try { apriTemplate(await chiama('/api/template/duplica', { id: t.id, nome })); } catch (errore) { avvisa('template', errore.message); }
+}
+
+const BLOCCHI = {
+  '%> sezioni': ['Ripete per ogni sezione del CV', '%> sezioni\n\\section{<<sezione>>}\n\n%> fine\n'],
+  '%> voci': ['Dentro sezioni: ripete per ogni voce', '%> voci\n<<titolo>>, <<dove>>, <<date>>\n\n<<testo>>\n%> fine\n'],
+  '%> punti': ['Dentro voci: ripete per ogni punto', '%> se punti\n\\begin{itemize}\n%> punti\n\\item <<punto>>\n%> fine\n\\end{itemize}\n%> fine\n'],
+  '%> contatti': ['Ripete per ogni contatto compilato', '%> contatti\n<<etichetta>>: <<valore>>\n\n%> fine\n'],
+  '%> se': ['Mostra solo se il campo è compilato', '%> se foto\n\n%> fine\n'],
+};
+const TITOLI_SEGNAPOSTO = { '': 'Ovunque', contatti: 'Dentro contatti', sezioni: 'Dentro sezioni', voci: 'Dentro voci', punti: 'Dentro punti' };
+
+function editorTemplate(t) {
+  const pagina = h('div', { class: 'con-anteprima' }, h('div', { class: 'colonna' }, 'Apro il template…'));
+  const viva = () => pagina.isConnected;
+  chiama(`/api/template/${t.id}`).then(dati => { if (viva()) costruisci(dati); })
+    .catch(errore => { if (viva()) pagina.firstChild.replaceChildren(percorso([['Template', '#template'], [t.nome]]), h('p', { class: 'errore', role: 'alert' }, errore.message)); });
+
+  function costruisci(dati) {
+    let nome = dati.principale, timer, salvataggio = Promise.resolve();
+    const documenti = [...S.cv.ambiti.map(a => [a.id, a.nome]), ...S.cv.candidature.map(c => [c.id, nomeCandidatura(c)])];
+    let prova = documenti[0][0];
+    const area = h('textarea', { class: 'codice', wrap: 'off', spellcheck: 'false', readOnly: !dati.mio, 'aria-label': 'Codice del template' });
+    const numeri = h('pre', { class: 'numeri', 'aria-hidden': 'true' });
+    const problemi = h('div', { class: 'elenco', role: 'status' });
+    const foglio = anteprima({ lingue: Object.keys(LINGUE), richiesta: lingua => ({ id: prova, lingua, template: t.id }) });
+
+    function numera() {
+      const righe = area.value.split('\n').length;
+      if (numeri.childElementCount !== righe) numeri.replaceChildren(...Array.from({ length: righe }, (_, i) => h('span', {}, `${i + 1}\n`)));
+      const guasti = new Set(dati.problemi.filter(p => p.file === nome).map(p => p.riga));
+      [...numeri.children].forEach((n, i) => n.classList.toggle('guasto', guasti.has(i + 1)));
+      numeri.scrollTop = area.scrollTop;
+    }
+    function apriFile(nuovo) { nome = nuovo; scelta.value = nuovo; area.value = dati.file[nome]?.testo ?? ''; numera(); area.scrollTop = 0; }
+    function vaiAllaRiga(p) {
+      if (p.file !== nome) apriFile(p.file);
+      const righe = area.value.split('\n'), inizio = righe.slice(0, p.riga - 1).join('\n').length + (p.riga > 1 ? 1 : 0);
+      area.focus();
+      area.setSelectionRange(inizio, inizio + righe[p.riga - 1].length);
+      area.scrollTop = (p.riga - 5) * parseFloat(getComputedStyle(area).lineHeight);
+    }
+    function mostraProblemi() {
+      problemi.replaceChildren(...dati.problemi.map(p => h('p', { class: 'nota' + (p.riga ? ' grave' : '') },
+        p.riga ? [bottone(`${p.file}, riga ${p.riga}`, () => vaiAllaRiga(p), 'lieve'), ' '] : '', p.testo)));
+      numera();
+    }
+    function salvaFile() {
+      const file = nome, testo = area.value;
+      dati.file[file].testo = testo;
+      salvataggio = salvataggio.then(async () => {
+        try {
+          const esito = await chiama('/api/template/salva', { id: t.id, file, testo, revisione: dati.file[file].revisione });
+          dati.file[file].revisione = esito.revisione;
+          dati.problemi = esito.problemi;
+          if (dati.file[file].testo === testo) { templateInSospeso = false; $('salvataggio').textContent = 'Salvato'; }
+          avvisa('template');
+          if (!viva()) return;
+          mostraProblemi();
+          if (!dati.problemi.some(p => p.riga)) foglio.genera();
+        } catch (errore) { $('salvataggio').textContent = 'Non salvato'; avvisa('template', errore.message); }
+      });
+    }
+    area.addEventListener('input', () => {
+      templateInSospeso = true;
+      $('salvataggio').textContent = 'Salvataggio…';
+      dati.file[nome].testo = area.value;
+      numera();
+      clearTimeout(timer);
+      timer = setTimeout(salvaFile, 800);
+    });
+    // Uscendo dal riquadro si salva subito: cosi' non si perde niente cambiando file o pagina.
+    area.addEventListener('change', () => { clearTimeout(timer); salvaFile(); });
+    area.addEventListener('scroll', () => { numeri.scrollTop = area.scrollTop; });
+
+    const inserisci = testo => { area.focus(); document.execCommand('insertText', false, testo); };
+    const pulsante = (etichetta, testo, titolo) => h('button', { type: 'button', class: 'segnaposto', title: titolo, disabled: !dati.mio, onpointerdown: e => e.preventDefault(), onclick: () => inserisci(testo) }, etichetta);
+    const scelta = h('select', { 'aria-label': 'File del template', onchange: e => apriFile(e.target.value) },
+      Object.keys(dati.file).map(f => h('option', { value: f }, f === dati.principale ? `${f} (principale)` : f)));
+
+    pagina.replaceChildren(h('div', {},
+      h('div', { class: 'cima' }, percorso([['Template', '#template'], [t.nome]], dati.mio ? '' : 'Già pronto, non si modifica')),
+      h('div', { class: 'colonna' },
+        dati.mio ? '' : h('div', { class: 'azioni' }, bottone('Duplica e modifica', () => duplica(t), 'primario', { disabled: S.esempio })),
+        dati.mio && h('details', { class: 'voce guida', open: dati.problemi.length > 0 }, h('summary', {}, 'Come si adatta un template'), h('ol', {},
+          h('li', {}, 'Trova nel codice i testi finti dell’autore e sostituiscili con i segnaposto: il nome diventa <<nome>>, l’email <<email>>.'),
+          h('li', {}, 'Tieni una sola sezione e una sola voce d’esempio, cancella le altre e racchiudile fra “%> sezioni”, “%> voci” e “%> fine”: si ripetono da sole.'),
+          h('li', {}, 'Guarda l’anteprima: se qualcosa che hai scelto non viene stampato, compare un avviso.'))),
+        problemi,
+        h('div', { class: 'campi' }, h('label', { class: 'campo' }, 'File', scelta),
+          h('label', { class: 'campo' }, 'Prova con', h('select', { onchange: e => { prova = e.target.value; foglio.genera(); } }, documenti.map(([id, n]) => h('option', { value: id }, n))))),
+        h('div', { class: 'editor' }, numeri, area),
+        dati.mio && h('div', { class: 'elenco' }, h('h2', {}, 'Segnaposto'), h('p', { class: 'aiuto' }, 'Un clic li inserisce dove si trova il cursore.'),
+          h('div', { class: 'segnaposti' }, h('span', { class: 'sotto' }, 'Blocchi'), h('div', { class: 'azioni' }, Object.entries(BLOCCHI).map(([b, [titolo, testo]]) => pulsante(b, testo, titolo))),
+            Object.entries(S.schema.segnaposto).map(([dove, campi]) => [h('span', { class: 'sotto' }, TITOLI_SEGNAPOSTO[dove]),
+              h('div', { class: 'azioni' }, campi.map(c => pulsante(`<<${c}>>`, `<<${c}>>`)))]))))), foglio);
+    apriFile(nome);
+    mostraProblemi();
+  }
+  return pagina;
 }
 
 // ---------------------------------------------------------------- Pagina: i miei dati
 function paginaDati(sezione, aperta) {
   if (!S.schema.sezioni[sezione]?.tipo) sezione = '';
-  const voceIndice = (chiave, titolo, quante) => h('a', { href: `#dati/${chiave}`, 'aria-current': chiave === sezione && 'page' }, titolo, quante ? h('span', {}, quante) : '');
+  const voceIndice = (chiave, titolo, quante) => h('a', { href: `#dati/${chiave}`, 'aria-current': chiave === sezione && 'page' }, titolo, h('span', {}, chiave ? quante || '–' : ''));
   const indice = h('nav', { class: 'indice', 'aria-label': 'Sezioni del CV' }, voceIndice('', 'Contatti e foto'),
     Object.entries(S.schema.sezioni).filter(([, s]) => s.tipo).map(([k, s]) => voceIndice(k, s.titolo, S.cv.archivio[k]?.length)));
-  return h('div', { class: 'con-indice' }, indice, sezione ? archivio(sezione, aperta) : contatti());
+  return h('div', { class: 'con-indice' }, indice, h('div', { class: 'colonna' },
+    h('div', { class: 'testata' }, h('p', { class: 'aiuto' }, 'Scrivi tutto una volta sola, in italiano. Cosa mostrare lo decidi in Ambiti e Candidature.'),
+      casella('Mostra l’inglese', document.body.classList.contains('con-inglese'), si => document.body.classList.toggle('con-inglese', si))),
+    sezione ? archivio(sezione, aperta) : contatti()));
 }
 
 function contatti() {
   const d = S.cv.dati;
-  return h('div', { class: 'colonna' }, h('h1', {}, 'Contatti e foto'),
+  return h('div', { class: 'contenuti' }, h('h1', {}, 'Contatti e foto'),
     h('p', {}, 'I campi vuoti non compaiono nel CV.'),
     h('div', { class: 'campi' }, S.schema.dati.map(([campo, etichetta, genere]) => genere === 'tradotto'
       ? campoTradotto(etichetta, d[campo] ||= {}, () => {}) : campoSemplice(etichetta, d[campo], v => { d[campo] = v; }))),
@@ -559,23 +845,30 @@ function archivio(sezione, aperta) {
     for (const a of S.cv.ambiti) if (a.sezioni.includes(sezione)) (a.voci[sezione] ||= []).unshift(voce.id);
     cambiato(); disegna(voce.id);
   };
-  return h('div', { class: 'colonna' },
+  return h('div', { class: 'contenuti' },
     h('div', { class: 'testata' }, h('h1', {}, titolo), bottone('Aggiungi voce', aggiungi, 'primario')),
     voci.length ? h('div', { class: 'elenco' }, voci.map(v => editorVoce(sezione, tipo, voci, v, v.id === aperta)))
       : h('p', {}, 'Nessuna voce: finché è vuota, la sezione non compare nel CV.'));
 }
 
+// Come raggruppare i campi delle voci piu' lunghe.
+const GRUPPI = [['Cosa', ['titolo', 'ente']], ['Dove e quando', ['luogo', 'inizio', 'fine', 'incorso']], ['Cosa hai fatto', ['testo', 'punti', 'link']]];
+
 function editorVoce(sezione, tipo, voci, voce, aperta) {
   const riassunto = h('summary');
   const intitola = () => { const [a, b] = nomeVoce(voce); riassunto.replaceChildren(`${a} `, h('span', {}, b)); };
-  const campi = S.schema.campi[tipo].map(([campo, etichetta, genere]) => {
+  const campo = ([campo, etichetta, genere]) => {
     if (genere === 'punti') return editorPunti(voce);
     if (genere === 'casella') return h('div', { class: 'campo', style: 'align-content:end;padding-bottom:.5rem' }, casella(etichetta, voce[campo], si => { voce[campo] = si; intitola(); cambiato(); }));
     if (genere === 'semplice') return campoSemplice(etichetta, voce[campo], v => { voce[campo] = v; intitola(); }, { esempio: ['inizio', 'fine', 'data'].includes(campo) ? 'es. 09/2025' : '' });
     const lungo = ['testo', 'elenco'].includes(campo);
     return campoTradotto(etichetta, voce[campo] ||= {}, intitola, { righe: lungo ? 2 : 0, largo: lungo || campo === 'titolo', nome: genere === 'nome' });
-  });
-  const ambiti = h('div', { class: 'elenco' }, h('span', { class: 'etichetta' }, 'Compare in'), h('div', { class: 'scelte' }, S.cv.ambiti.map(a =>
+  };
+  const schema = S.schema.campi[tipo];
+  const campi = tipo === 'voce'
+    ? GRUPPI.map(([nome, chiavi]) => h('fieldset', {}, h('legend', { class: 'legenda' }, nome), h('div', { class: 'campi' }, schema.filter(([c]) => chiavi.includes(c)).map(campo))))
+    : h('div', { class: 'campi' }, schema.map(campo));
+  const ambiti = h('div', { class: 'elenco' }, h('span', { class: 'legenda' }, 'Compare in'), h('div', { class: 'scelte' }, S.cv.ambiti.map(a =>
     casella(a.nome, a.sezioni.includes(sezione) && a.voci[sezione]?.includes(voce.id), si => {
       const attiva = a.sezioni.includes(sezione);
       const ids = new Set(attiva ? a.voci[sezione] : []);
@@ -597,8 +890,9 @@ function editorVoce(sezione, tipo, voci, voce, aperta) {
       cambiato(); disegna();
     }, 'lieve pericolo'));
   intitola();
-  return h('details', { class: 'voce', id: `voce-${voce.id}`, open: !!aperta }, riassunto,
-    h('div', { class: 'corpo' }, h('div', { class: 'campi' }, campi), ambiti, azioni));
+  // Con lo stesso "name" il browser ne tiene aperta una per volta.
+  return h('details', { class: 'voce', name: 'voce', id: `voce-${voce.id}`, open: !!aperta }, riassunto,
+    h('div', { class: 'corpo' }, campi, ambiti, azioni));
 }
 
 function editorPunti(voce) {
@@ -619,10 +913,12 @@ function editorPunti(voce) {
 }
 
 // ---------------------------------------------------------------- Navigazione
-const SCHEDE = { candidature: 'Candidature', dati: 'I miei dati', ambiti: 'Ambiti' };
+const SCHEDE = { dati: 'I miei dati', ambiti: 'Ambiti', candidature: 'Candidature', template: 'Template' };
 
 function disegna(voceAperta) {
-  const [pagina, primo, secondo] = location.hash.slice(1).split('/');
+  const [scritta, primo, secondo] = location.hash.slice(1).split('/');
+  // Chi non ha ancora scritto niente comincia dai propri dati.
+  const pagina = scritta || (S.cv.dati.nome ? 'candidature' : 'dati');
   const aperta = typeof voceAperta === 'string' ? voceAperta : secondo;
   staccaAnteprima();
   staccaAnteprima = () => {};
@@ -630,7 +926,7 @@ function disegna(voceAperta) {
   $('schede').replaceChildren(...Object.entries(SCHEDE).map(([k, nome]) => h('a', { href: `#${k}`, 'aria-current': k === attuale && 'page' }, nome)));
   $('pagina').replaceChildren(
     pagina === 'nuova' ? paginaNuova() : pagina === 'dati' ? paginaDati(primo || '', aperta)
-      : pagina === 'ambiti' ? paginaAmbiti(primo) : primo ? paginaCandidatura(primo) : paginaCandidature());
+      : pagina === 'ambiti' ? paginaAmbiti(primo) : pagina === 'template' ? paginaTemplate(primo) : primo ? paginaCandidatura(primo) : paginaCandidature());
   if (aperta) $(`voce-${aperta}`)?.scrollIntoView({ block: 'nearest' });
 }
 

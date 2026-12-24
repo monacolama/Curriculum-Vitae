@@ -580,7 +580,8 @@
       "privacy": {
         "it": true,
         "en": false
-      }
+      },
+      "template": "due-colonne"
     }
   ],
   "candidature": [

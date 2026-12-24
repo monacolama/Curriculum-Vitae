@@ -2,13 +2,10 @@
 \ProvidesClass{cv}[2026/12/24 Curriculum a colonna singola, italiano e inglese]
 
 % ---------------------------------------------------------------- Opzioni
-%   italian | english   lingua di titoli ed etichette (predefinita: italian)
-%   foto                mostra la foto nell'intestazione
+%   italian | english   lingua delle etichette (predefinita: italian)
 \newif\ifcv@en
-\newif\ifcv@foto
 \DeclareOption{italian}{\cv@enfalse}
 \DeclareOption{english}{\cv@entrue}
-\DeclareOption{foto}{\cv@fototrue}
 \DeclareOption*{\PassOptionsToClass{\CurrentOption}{article}}
 \ProcessOptions\relax
 \LoadClass[10pt,a4paper]{article}
@@ -56,30 +53,11 @@
 % ---------------------------------------------------------------- Lingua
 % \bilingue{testo italiano}{testo inglese}: sceglie in base alla lingua
 \newcommand{\bilingue}[2]{\ifcv@en #2\else #1\fi}
-\newcommand{\incorso}{\bilingue{in corso}{present}}
 
-\newcommand{\cv@titolo}[3]{\csdef{cv@titolo@#1}{\bilingue{#2}{#3}}}
-\cv@titolo{profilo}{Profilo}{Profile}
-\cv@titolo{esperienza}{Esperienza lavorativa}{Work experience}
-\cv@titolo{istruzione}{Istruzione e formazione}{Education}
-\cv@titolo{progetti}{Progetti}{Projects}
-\cv@titolo{competenze}{Competenze}{Skills}
-\cv@titolo{certificazioni}{Certificazioni}{Certifications}
-\cv@titolo{corsi}{Corsi}{Courses}
-\cv@titolo{lingue}{Lingue}{Languages}
-\cv@titolo{volontariato}{Volontariato}{Volunteering}
-\cv@titolo{pubblicazioni}{Pubblicazioni}{Publications}
-\cv@titolo{premi}{Premi e riconoscimenti}{Awards}
-\cv@titolo{interessi}{Interessi}{Interests}
-\cv@titolo{referenze}{Referenze}{References}
-\cv@titolo{altro}{Altre informazioni}{Additional information}
-
-% \sezione{chiave}: titolo nella lingua scelta (chiavi elencate sopra)
+% \sezione{titolo}
 \newcommand{\sezione}[1]{%
-  \ifcsdef{cv@titolo@#1}%
-    {\par\ifdim\lastskip>0pt \vskip-\lastskip\fi
-     \needspace{5\baselineskip}\section*{\csuse{cv@titolo@#1}}}%
-    {\ClassError{cv}{Sezione '#1' sconosciuta}{Usa una chiave definita in cv.cls oppure \string\section*{Titolo}.}}}
+  \par\ifdim\lastskip>0pt \vskip-\lastskip\fi
+  \needspace{5\baselineskip}\section*{#1}}
 
 % ---------------------------------------------------------------- Dati personali
 % Ogni campo e' facoltativo: se manca, non viene stampato.
@@ -111,9 +89,7 @@
 \newcommand{\cv@link}[3]{%
   \ifcsempty{cv@#1}{}{%
     \cv@separa
-    \edef\cv@valore{\expandafter\expandafter\expandafter\detokenize
-      \expandafter\expandafter\expandafter{\csname cv@#1\endcsname}}%
-    \mbox{\href{#2\cv@valore}{#3\cv@valore}}}}
+    \mbox{\href{#2\csuse{cv@#1}}{#3\csuse{cv@#1}}}}}
 \newcommand{\cv@testo}[2]{%
   \ifcsempty{cv@#1}{}{\cv@separa\mbox{#2\csuse{cv@#1}}}}
 
@@ -135,20 +111,13 @@
    \cv@testo{datanascita}{\bilingue{Data di nascita: }{Date of birth: }}%
    \cv@testo{nazionalita}{\bilingue{Nazionalità: }{Nationality: }}\par}}
 
-\newcommand{\cv@immagine}{%
-  \IfFileExists{\cv@foto}%
-    {\includegraphics[width=2.8cm,height=3.2cm,keepaspectratio]{\cv@foto}}%
-    {\ClassWarning{cv}{Foto '\cv@foto' non trovata: uso un riquadro vuoto}%
-     {\setlength{\fboxsep}{0pt}\color{secondario}%
-      \fbox{\parbox[c][3.2cm][c]{2.5cm}{\centering\bilingue{Foto}{Photo}}}}}}
-
+% Senza foto i contatti occupano tutta la larghezza.
 \newcommand{\intestazione}{%
-  \ifcv@foto
-    \begin{minipage}[c]{\dimexpr\linewidth-3.4cm}\cv@contatti\end{minipage}\hfill
-    \begin{minipage}[c]{2.8cm}\raggedleft\cv@immagine\end{minipage}\par
-  \else
-    \cv@contatti
-  \fi}
+  \ifcsempty{cv@foto}%
+    {\cv@contatti}%
+    {\begin{minipage}[c]{\dimexpr\linewidth-3.4cm}\cv@contatti\end{minipage}\hfill
+     \begin{minipage}[c]{2.8cm}\raggedleft
+       \includegraphics[width=2.8cm,height=3.2cm,keepaspectratio]{\cv@foto}\end{minipage}\par}}
 
 % ---------------------------------------------------------------- Contenuti
 \newcommand{\cv@data}[1]{{\color{secondario}#1}}
@@ -176,16 +145,5 @@
 % \competenza{categoria}{elenco}
 \newcommand{\competenza}[2]{\textbf{#1:} #2\par}
 
-% \lingua{lingua}{livello}{certificazione, anche vuota}
-\newcommand{\lingua}[3]{\textbf{#1:} #2\ifblank{#3}{}{ (#3)}\par}
-
 % Autorizzazione al trattamento dei dati, richiesta spesso in Italia
-\newcommand{\privacy}{%
-  \par\vspace{6pt}%
-  {\footnotesize\color{secondario}\bilingue
-    {Autorizzo il trattamento dei dati personali contenuti nel presente curriculum
-     ai sensi del D.Lgs. 196/2003, come modificato dal D.Lgs. 101/2018, e del
-     Regolamento (UE) 2016/679 (GDPR), ai fini della ricerca e selezione del personale.}
-    {I authorise the processing of the personal data contained in this CV under
-     Italian Legislative Decree 196/2003, as amended by Legislative Decree 101/2018,
-     and Regulation (EU) 2016/679 (GDPR), for recruitment purposes.}\par}}
+\newcommand{\privacy}[1]{\par\vspace{6pt}{\footnotesize\color{secondario}#1\par}}
