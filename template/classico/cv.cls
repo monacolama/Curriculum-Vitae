@@ -32,9 +32,9 @@
 \RequirePackage{titlesec}
 \RequirePackage{needspace}
 \ifcv@en
-  \RequirePackage[hidelinks,pdflang=en-GB]{hyperref}
+  \RequirePackage[hidelinks,pdfpagemode=UseNone,pdflang=en-GB]{hyperref}
 \else
-  \RequirePackage[hidelinks,pdflang=it-IT]{hyperref}
+  \RequirePackage[hidelinks,pdfpagemode=UseNone,pdflang=it-IT]{hyperref}
 \fi
 
 % ---------------------------------------------------------------- Stile

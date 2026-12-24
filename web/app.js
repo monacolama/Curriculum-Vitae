@@ -567,7 +567,7 @@ function anteprima({ lingue, richiesta, scelte }) {
 
   /** Il foglio nuovo prende il posto del vecchio solo quando e' pronto, senza lampeggiare. */
   function mostra(url) {
-    const nuovo = h('iframe', { title: 'Anteprima del CV', src: `${url}?${Date.now()}#view=FitH&navpanes=0&toolbar=0` });
+    const nuovo = h('iframe', { title: 'Anteprima del CV', src: `${url}?${Date.now()}#view=FitH&navpanes=0&toolbar=0&pagemode=none` });
     const vecchi = [...pannello.querySelectorAll('iframe, .foglio')];
     nuovo.addEventListener('load', () => setTimeout(() => vecchi.forEach(v => v.remove()), 150));
     if (vecchi[0]?.matches('iframe')) nuovo.classList.add('arriva');
