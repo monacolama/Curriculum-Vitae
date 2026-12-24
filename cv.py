@@ -469,6 +469,99 @@ class Generatore:
         return {"testo": self.testo(voce, "testo", dove, rif=rif)}
 
 
+# ---------------------------------------------------------------- Linee guida
+# Codice fiscale (con l'omocodia alcune cifre diventano lettere) e carta d'identita', elettronica o cartacea.
+CIFRA = "[0-9LMNPQRSTUV]"
+DOCUMENTO = re.compile(rf"\b(?:(?i:[A-Z]{{6}}{CIFRA}{{2}}[A-EHLMPR-T]{CIFRA}{{2}}[A-Z]{CIFRA}{{3}}[A-Z])"
+                       r"|C[A-Z][0-9]{5}[A-Z]{2}|[A-Z]{2} ?[0-9]{7})\b")
+
+
+def linea_guida(stato, titolo, testo, vai=None):
+    """Stato: ok, promemoria o attenzione. `vai` e' [testo del pulsante, scheda, sezione]."""
+    return {"stato": stato, "titolo": titolo, "testo": testo, "vai": vai}
+
+
+def guida_lunghezza(pagine):
+    titolo = "Una pagina, al massimo due"
+    if pagine == 1:
+        return linea_guida("ok", titolo, "Il CV sta in una pagina.")
+    if pagine and pagine > 2:
+        return linea_guida("attenzione", titolo, f"Il CV è di {pagine} pagine: togli qualche voce.",
+                           ["Scegli le voci", "contenuti", None])
+    return linea_guida("promemoria", titolo, "Due pagine vanno bene se hai molto da raccontare. Con poca esperienza "
+                                             "è meglio una sola.", ["Scegli le voci", "contenuti", None])
+
+
+def linee_guida(cv, id_documento, lingua, dati):
+    """Consigli controllati su quello che finisce nel PDF. `dati` viene da Generatore.dati()."""
+    sezioni = {sezione["chiave"]: sezione for sezione in dati["sezioni"]}
+    return [guida_annuncio(cv, id_documento, sezioni), guida_risultati(sezioni),
+            guida_documenti(dati, sezioni), guida_personali(dati, lingua)]
+
+
+def guida_annuncio(cv, id_documento, sezioni):
+    titolo = "Adatta profilo e competenze all'annuncio"
+    termini = "Usa gli stessi termini dell'annuncio."
+    candidatura = next((c for c in cv["candidature"] if c["id"] == id_documento), None)
+    if not candidatura:
+        return linea_guida("promemoria", titolo, f"Si fa in ogni candidatura, partendo da questo ambito. {termini}")
+    modifiche = candidatura.get("modifiche", {})
+    adattate = {"profilo": "profilo" in modifiche, "competenze": "competenze" in modifiche.get("voci", {})}
+    presenti = [chiave for chiave in adattate if chiave in sezioni]
+    uguali = [chiave for chiave in presenti if not adattate[chiave]]
+    if not presenti:
+        return linea_guida("promemoria", titolo, "In questo CV non ci sono né il profilo né le competenze: valuta se "
+                                                 "aggiungerli.", ["Vai ai contenuti", "contenuti", None])
+    if not uguali:
+        return linea_guida("ok", titolo, f"Li hai adattati a questa candidatura. {termini}")
+    nomi = {"profilo": "il profilo", "competenze": "le competenze"}
+    return linea_guida("attenzione" if uguali == presenti else "promemoria", titolo,
+                       f"Come nell'ambito: {' e '.join(nomi[chiave] for chiave in uguali)}. {termini}",
+                       [f"Modifica {nomi[uguali[0]]}", "contenuti", uguali[0]])
+
+
+def guida_risultati(sezioni):
+    titolo = "Descrivi i risultati, non solo le mansioni"
+    chiavi = [chiave for chiave in ("esperienza", "progetti", "volontariato") if chiave in sezioni]
+    testi = [testo for chiave in chiavi for voce in sezioni[chiave]["voci"]
+             for testo in (voce["testo"], *(punto["punto"] for punto in voce["punti"]))]
+    if any(re.search(r"\d", testo) for testo in testi):
+        return linea_guida("ok", titolo, "C'è almeno un numero nelle descrizioni: controlla che sia reale.")
+    return linea_guida("promemoria", titolo, "Nelle descrizioni non ci sono numeri: aggiungine solo se sono reali.",
+                       ["Modifica i testi", "dati", chiavi[0]] if chiavi else None)
+
+
+def guida_documenti(dati, sezioni):
+    titolo = "Niente codice fiscale o carta d'identità"
+    trovati = []
+    if any(DOCUMENTO.search(contatto["valore"]) for contatto in dati["contatti"]) or DOCUMENTO.search(dati["nome"]):
+        trovati.append(("Contatti e foto", ["Correggi", "dati", ""]))
+    if DOCUMENTO.search(dati["ruolo"]):
+        trovati.append(("Ruolo", ["Correggi", "contenuti", "ruolo"]))
+    for chiave, sezione in sezioni.items():
+        testi = [testo for voce in sezione["voci"] for campo, testo in voce.items() if campo not in ("link", "punti")]
+        testi += [punto["punto"] for voce in sezione["voci"] for punto in voce["punti"]]
+        if any(map(DOCUMENTO.search, testi)):
+            trovati.append((SEZIONI[chiave][0], ["Correggi", "contenuti" if chiave == "profilo" else "dati", chiave]))
+    if not trovati:
+        return linea_guida("ok", titolo, "Non ne ho trovati.")
+    return linea_guida("attenzione", titolo, f"Sembra che ce ne sia uno in: {', '.join(nome for nome, _ in trovati)}. "
+                                             "Nel CV non servono.", trovati[0][1])
+
+
+def guida_personali(dati, lingua):
+    titolo = "Foto, data di nascita e nazionalità solo se richieste"
+    nomi = {"foto": "foto", "datanascita": "data di nascita", "nazionalita": "nazionalità"}
+    presenti = ", ".join(nome for campo, nome in nomi.items() if dati[campo])
+    if not presenti:
+        return linea_guida("ok", titolo, "Non ci sono.")
+    vai = ["Vai ad Aspetto", "aspetto", None]
+    if lingua == "en":
+        return linea_guida("attenzione", titolo, f"Nel CV in inglese: {presenti}. Nel Regno Unito e negli Stati Uniti "
+                                                 "si omettono.", vai)
+    return linea_guida("promemoria", titolo, f"Nel CV: {presenti}. Tienile solo se l'annuncio le chiede.", vai)
+
+
 # ---------------------------------------------------------------- Template
 MODIFICABILI = (".tex", ".cls", ".sty")
 LIMITE_ZIP = 50 * 1024 * 1024
@@ -723,6 +816,7 @@ def crea_pdf(cartella, cv, id_documento, lingua, prova=None):
     """Crea il PDF. Con `prova` usa quel template e lascia stare il PDF vero."""
     generatore = Generatore(cv, id_documento, lingua, cartella)
     dati = generatore.dati()
+    guida = linee_guida(cv, id_documento, lingua, dati)  # prima che i link finiscano fra i punti
     id_template = prova or generatore.scelte.get("template", PREDEFINITO)
     template = trova_template(cartella, id_template)
     file = leggi_file(template)
@@ -767,9 +861,11 @@ def crea_pdf(cartella, cv, id_documento, lingua, prova=None):
             shutil.copyfile(prodotto, destinazione)
             prodotto = destinazione
     pagine = re.search(r"Output written on .*?\((\d+) page", registro, re.S)
+    pagine = int(pagine[1]) if pagine else None
     return {
         "file": prodotto.relative_to(RADICE).as_posix(),
-        "pagine": int(pagine[1]) if pagine else None,
+        "pagine": pagine,
+        "linee_guida": [guida_lunghezza(pagine), *guida],
         "da_rivedere": generatore.da_rivedere,
         "non_stampati": [] if modello.vuoto else modello.non_stampati(dati),
     }

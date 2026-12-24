@@ -133,6 +133,65 @@ class TestGeneratore(unittest.TestCase):
         self.assertEqual(cv.scelte_di(dati, "acme")[0]["template"], "due-colonne")
 
 
+class TestLineeGuida(unittest.TestCase):
+    def guida(self, dati, documento="generale", lingua="it", **altri):
+        voci = cv.linee_guida(dati, documento, lingua, valori(dati, documento, lingua) | altri)
+        return dict(zip(("annuncio", "risultati", "documenti", "personali"), voci))
+
+    def test_lunghezza(self):
+        stati = [cv.guida_lunghezza(pagine)["stato"] for pagine in (1, 2, 3, None)]
+        self.assertEqual(stati, ["ok", "promemoria", "attenzione", "promemoria"])
+
+    def test_adattata_all_annuncio(self):
+        dati = esempio()
+        self.assertEqual(self.guida(dati)["annuncio"]["stato"], "promemoria")
+        self.assertEqual(self.guida(dati, "acme")["annuncio"]["stato"], "promemoria")  # niente profilo ne' competenze
+        dati["ambiti"][0]["profilo"] = testo("Studente di informatica")
+        uguale = self.guida(dati, "acme")["annuncio"]
+        self.assertEqual((uguale["stato"], uguale["vai"][1:]), ("attenzione", ["contenuti", "profilo"]))
+        modifiche = dati["candidature"][0]["modifiche"]
+        modifiche["profilo"] = testo("Cerco un tirocinio da Acme")
+        self.assertEqual(self.guida(dati, "acme")["annuncio"]["stato"], "ok")
+        dati["archivio"]["competenze"] = [{"id": "c1", "categoria": testo("Linguaggi"), "elenco": testo("Python")}]
+        dati["ambiti"][0]["sezioni"].append("competenze")
+        dati["ambiti"][0]["voci"]["competenze"] = ["c1"]
+        self.assertEqual(self.guida(dati, "acme")["annuncio"]["vai"][2], "competenze")
+        self.assertEqual(self.guida(dati, "acme")["annuncio"]["stato"], "promemoria")
+
+    def test_risultati(self):
+        dati = esempio()
+        self.assertEqual(self.guida(dati)["risultati"]["stato"], "promemoria")  # le date non contano
+        dati["archivio"]["esperienza"][0]["punti"][1]["testo"] = testo("Servivo 80 clienti al giorno")
+        self.assertEqual(self.guida(dati)["risultati"]["stato"], "ok")
+        self.assertEqual(self.guida(dati, "acme")["risultati"]["stato"], "promemoria")  # lì il punto è nascosto
+
+    def test_documenti(self):
+        dati = esempio()
+        self.assertEqual(self.guida(dati)["documenti"]["stato"], "ok")
+        punto = dati["archivio"]["esperienza"][0]["punti"][1]
+        for numero in ("RSSMRA80A01H501U", "rssmra80a01h501u", "RSSMRA80A01H5LMU", "CA12345AB", "AT 1234567"):
+            punto["testo"] = testo(f"Documento: {numero}.")
+            trovato = self.guida(dati)["documenti"]
+            self.assertEqual(trovato["stato"], "attenzione", numero)
+            self.assertIn("Esperienza lavorativa", trovato["testo"])
+            self.assertNotIn(numero, trovato["testo"])
+            self.assertEqual(self.guida(dati, "acme")["documenti"]["stato"], "ok")  # lì il punto è nascosto
+        punto["testo"] = testo("Certificazione ISO27001, esame AZ-900, telefono 0491234567")
+        self.assertEqual(self.guida(dati)["documenti"]["stato"], "ok")
+        dati["ambiti"][0]["ruolo"] = testo("Studente RSSMRA80A01H501U")
+        self.assertEqual(self.guida(dati)["documenti"]["vai"][1:], ["contenuti", "ruolo"])
+
+    def test_dati_personali(self):
+        dati = esempio()
+        self.assertEqual(self.guida(dati)["personali"]["stato"], "ok")
+        self.assertEqual(self.guida(dati, foto="foto.jpg")["personali"]["stato"], "promemoria")
+        self.assertEqual(self.guida(dati, lingua="en", foto="foto.jpg")["personali"]["stato"], "attenzione")
+        dati["dati"]["datanascita"] = "01/01/2000"
+        self.assertEqual(self.guida(dati, lingua="en")["personali"]["stato"], "ok")  # scritta ma non stampata
+        dati["ambiti"][0]["anagrafica"] = {"it": True, "en": True}
+        self.assertIn("data di nascita", self.guida(dati, lingua="en")["personali"]["testo"])
+
+
 class TestSegnaposto(unittest.TestCase):
     def problemi(self, testo):
         with self.assertRaises(segnaposto.ErroreTemplate) as errore:

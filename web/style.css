@@ -171,6 +171,18 @@ button:disabled { opacity: .45; cursor: default; }
 .opzione { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem 1.5rem; padding: .625rem 0; border-bottom: 1px solid var(--riga); }
 .template-scelte { display: grid; gap: .5rem; }
 
+/* Linee guida */
+.linea-guida {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem 1.5rem; padding: .75rem 1rem;
+  background: var(--foglio); border: 1px solid var(--riga); border-left: 4px solid var(--riga); border-radius: 4px;
+}
+.linea-guida > div { flex: 1; min-width: 14rem; }
+.linea-guida h2 { font-size: 1rem; margin-block: .125rem; }
+.linea-guida .stato { font-size: .85rem; color: var(--tenue); }
+.linea-guida.ok { border-left-color: var(--inchiostro); }
+.linea-guida.attenzione { border-left-color: var(--evidenziatore); }
+.linea-guida.attenzione .stato { background: var(--evidenziatore); color: var(--testo); padding: 0 .3em; }
+
 /* Elenchi di ambiti, candidature e template */
 .cartella {
   display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .25rem 1rem; padding: .875rem 1rem;

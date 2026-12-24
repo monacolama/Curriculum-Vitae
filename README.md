@@ -136,6 +136,9 @@ precedente resta in `cv.json.bak`. Git non salva `privato/`: fanne una copia di 
 
 ## Consigli
 
+Nel modulo, la scheda "Linee guida" di ogni ambito e candidatura li controlla sul CV che stai guardando, dove è
+possibile. Sono avvisi: il PDF si crea comunque.
+
 - Una pagina se hai poca esperienza, al massimo due.
 - Adatta profilo e competenze a ogni annuncio, usando gli stessi termini.
 - Descrivi i risultati, non solo le mansioni; usa numeri solo se sono reali.

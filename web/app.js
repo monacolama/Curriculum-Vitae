@@ -372,12 +372,29 @@ const sezioneAperta = {};  // e sezione aperta, una per volta
 function paginaDocumento({ documento, intestazione, schede, foglio }) {
   const corpo = h('div', { class: 'corpo-scheda' });
   const linguette = h('div', { class: 'linguette', role: 'tablist' });
+  schede = { ...schede, guida: ['Linee guida', () => schedaGuida(foglio, vai)] };
+  const nomeLinguetta = k => {
+    const quante = k === 'guida' && foglio.guida?.filter(g => g.stato === 'attenzione').length;
+    return schede[k][0] + (quante ? ` · ${quante}` : '');
+  };
   function mostra(chiave) {
     schedaScelta[documento.id] = chiave;
-    linguette.replaceChildren(...Object.entries(schede).map(([k, [nome]]) => bottone(nome, () => tenendoIlFuoco(linguette, () => mostra(k)), '',
+    linguette.replaceChildren(...Object.keys(schede).map(k => bottone(nomeLinguetta(k), () => tenendoIlFuoco(linguette, () => mostra(k)), '',
       { role: 'tab', 'aria-selected': String(k === chiave), 'data-k': k })));
     corpo.replaceChildren(...[schede[chiave][1]()].flat());
   }
+  /** Porta dove si corregge: una scheda di questa pagina oppure "I miei dati". */
+  function vai(scheda, sezione) {
+    if (scheda === 'dati') { location.hash = `dati/${sezione}`; return; }
+    if (sezione) sezioneAperta[documento.id] = sezione;
+    mostra(scheda);
+    (corpo.querySelector('.sezione.aperta .apri') || linguette.querySelector('[aria-selected=true]')).focus();
+  }
+  // Le altre schede non si ridisegnano: chi sta scrivendo perderebbe il cursore.
+  foglio.alAggiornamento = () => {
+    linguette.querySelector('[data-k=guida]').textContent = nomeLinguetta('guida');
+    if (schedaScelta[documento.id] === 'guida') tenendoIlFuoco(corpo, () => corpo.replaceChildren(schedaGuida(foglio, vai)));
+  };
   mostra(schedaScelta[documento.id] in schede ? schedaScelta[documento.id] : Object.keys(schede)[0]);
   return h('div', { class: 'con-anteprima' },
     h('div', {}, h('div', { class: 'cima' }, intestazione, linguette), h('div', { class: 'colonna' }, corpo)), foglio);
@@ -511,6 +528,19 @@ function schedaAspetto(scelte, lingue, foglio) {
   return contenitore;
 }
 
+// ---------------------------------------------------------------- Scheda: linee guida
+const STATI_GUIDA = { ok: 'A posto', promemoria: 'Da ricordare', attenzione: 'Da sistemare' };
+
+/** I controlli li fa cv.py mentre crea il PDF: qui si mostrano soltanto. */
+function schedaGuida({ guida }, vai) {
+  return h('div', { class: 'elenco' },
+    h('p', { class: 'aiuto' }, 'Consigli controllati sul CV dell’anteprima, nella lingua che stai guardando. Non bloccano il PDF.'),
+    guida ? guida.map((g, i) => h('div', { class: `linea-guida ${g.stato}` },
+      h('div', {}, h('span', { class: 'stato' }, STATI_GUIDA[g.stato]), h('h2', {}, g.titolo), h('p', {}, g.testo)),
+      g.vai && bottone(g.vai[0], () => vai(g.vai[1], g.vai[2]), '', { 'data-k': `guida-${i}` })))
+      : h('p', {}, guida === null ? 'Prima correggi il problema indicato nell’anteprima.' : 'Preparo i controlli…'));
+}
+
 // ---------------------------------------------------------------- Anteprima
 let staccaAnteprima = () => {};
 
@@ -562,6 +592,8 @@ function anteprima({ lingue, richiesta, scelte }) {
       if (!ancora) mostra(esito.url);
       stato.textContent = esito.pagine === 1 ? '1 pagina' : `${esito.pagine} pagine`;
       Object.assign(scarica, { href: esito.url, hidden: !scelte, title: esito.file });
+      pannello.guida = esito.linee_guida;
+      pannello.alAggiornamento?.();
       const lista = esito.da_rivedere;
       messaggi.replaceChildren(
         scelte && esito.pagine > 2 ? h('p', { class: 'nota' }, `${esito.pagine} pagine sono troppe: togli qualche voce.`) : '',
@@ -575,6 +607,8 @@ function anteprima({ lingue, richiesta, scelte }) {
       generata = modifiche;
       stato.textContent = '';
       scarica.hidden = true;
+      pannello.guida = null;
+      pannello.alAggiornamento?.();
       messaggi.replaceChildren(h('p', { class: 'nota grave', role: 'alert' }, errore.message));
     } finally {
       inCorso = false;
